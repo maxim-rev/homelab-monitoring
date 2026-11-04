@@ -38,8 +38,6 @@ known-first-party = ["config", "db", "collector"]
 # The test module sets sys.path and dummy env vars before importing the
 # collectors, so its imports cannot all sit at the top of the file.
 "tests/*" = ["E402"]
-# test_sync_public.py drives git and the sync script through subprocess on purpose.
-"tests/test_sync_public.py" = ["S603", "S607"]
 
 [format]
 quote-style = "double"
