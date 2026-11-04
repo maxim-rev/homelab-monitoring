@@ -1,0 +1,76 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - monitor-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  python-collector:
+    build: ./app
+    container_name: python-collector
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - monitor-net
+    restart: unless-stopped
+    # tini as PID 1: forwards signals to the process and reaps zombies, so a
+    # stop is a clean SIGTERM rather than a SIGKILL ten seconds later.
+    init: true
+    volumes:
+      # SSH host keys for the monitored Linux target, read-only.
+      #
+      # CREATE THIS FILE BEFORE THE FIRST `up`:
+      #     ssh-keyscan <linux-vm-host> > known_hosts
+      #
+      # Docker creates a *directory* at a bind-mount source that does not
+      # exist. The collector detects that and says so, but the fix is to
+      # remove the directory and generate the file.
+      - ./known_hosts:/app/known_hosts:ro
+    command: python main.py
+
+  flask-web:
+    build: ./app
+    container_name: flask-web
+    env_file:
+      - .env
+    ports:
+      # Loopback only. Nginx on the host is what faces the network and proxies
+      # to this; publishing on 0.0.0.0 would expose Gunicorn directly, past the
+      # TLS termination and the security headers.
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - monitor-net
+    restart: unless-stopped
+    init: true
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).status == 200 else 1)\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    command: gunicorn --bind 0.0.0.0:8000 --workers 2 --timeout 120 --access-logfile - app:app
+
+networks:
+  monitor-net:
+    driver: bridge
+
+volumes:
+  pg_data:

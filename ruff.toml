@@ -1,0 +1,43 @@
+# Ruff configuration.
+#
+# line-length is 120 rather than the default 88: config.py builds DeviceConfig
+# entries one per line, and wrapping them makes the device list harder to scan
+# than leaving them long.
+
+line-length = 120
+target-version = "py311"
+
+# app/ is on sys.path at runtime (the container's WORKDIR), so `config`, `db`
+# and `collector` are first-party imports even though they are not a package.
+src = ["app"]
+
+exclude = [
+    ".venv",
+    "administration",
+    "deployment",
+]
+
+[lint]
+select = [
+    "E",    # pycodestyle
+    "F",    # pyflakes
+    "I",    # import sorting
+    "B",    # bugbear — mutable defaults, shadowed loop vars, bare except
+    "UP",   # pyupgrade
+    "S",    # bandit — security
+]
+ignore = [
+    "E501",    # line length is enforced by the formatter, not the linter
+    "S101",    # assert is how the tests are written
+]
+
+[lint.isort]
+known-first-party = ["config", "db", "collector"]
+
+[lint.per-file-ignores]
+# The test module sets sys.path and dummy env vars before importing the
+# collectors, so its imports cannot all sit at the top of the file.
+"tests/*" = ["E402"]
+
+[format]
+quote-style = "double"

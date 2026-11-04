@@ -1,0 +1,10 @@
+.env
+.vscode
+network-monitor.code-workspace
+pyrightconfig.json
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+known_hosts

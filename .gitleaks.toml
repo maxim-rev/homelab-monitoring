@@ -1,0 +1,8 @@
+# gitleaks configuration for network-monitor.
+#
+# The default rule set catches generic secrets: keys, tokens, passwords.
+# The lab's private RFC 1918 addressing in the docs and diagrams is published
+# on purpose: it documents the topology and reaches nothing from outside.
+
+[extend]
+useDefault = true

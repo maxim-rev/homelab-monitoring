@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Network Monitor</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0f1117;
+            color: #e1e4e8;
+            padding: 20px;
+        }
+        h1 { font-size: 1.5rem; margin-bottom: 20px; color: #58a6ff; }
+        h2 { font-size: 1.1rem; margin-bottom: 12px; color: #8b949e; }
+
+        /* Summary cards */
+        .summary {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 12px;
+            margin-bottom: 24px;
+        }
+        .card {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            padding: 16px;
+            text-align: center;
+        }
+        .card .value { font-size: 2rem; font-weight: 700; color: #58a6ff; }
+        .card .label { font-size: 0.8rem; color: #8b949e; margin-top: 4px; }
+
+        /* Device table */
+        .devices-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 24px;
+        }
+        .devices-table th, .devices-table td {
+            padding: 10px 12px;
+            text-align: left;
+            border-bottom: 1px solid #21262d;
+        }
+        .devices-table th {
+            background: #161b22;
+            color: #8b949e;
+            font-size: 0.8rem;
+            text-transform: uppercase;
+        }
+        .devices-table td { font-size: 0.9rem; }
+        .devices-table tr:hover { background: #161b22; }
+
+        .status { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+        .status.online { background: #3fb950; }
+        .status.offline { background: #f85149; }
+
+        /* Charts grid */
+        .charts {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+        .chart-box {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            padding: 16px;
+        }
+        .chart-box canvas { max-height: 240px; }
+
+        /* Alerts */
+        .alerts-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 24px;
+        }
+        .alerts-table th, .alerts-table td {
+            padding: 8px 12px;
+            text-align: left;
+            border-bottom: 1px solid #21262d;
+            font-size: 0.85rem;
+        }
+        .alerts-table th {
+            background: #161b22;
+            color: #8b949e;
+            text-transform: uppercase;
+            font-size: 0.75rem;
+        }
+        .sev-error { color: #f85149; }
+        .sev-warning { color: #d29922; }
+        .sev-info { color: #58a6ff; }
+
+        .empty { color: #484f58; font-style: italic; padding: 20px; text-align: center; }
+
+        /* Responsive */
+        @media (max-width: 600px) {
+            body { padding: 12px; }
+            .charts { grid-template-columns: 1fr; }
+            .summary { grid-template-columns: repeat(2, 1fr); }
+        }
+    </style>
+</head>
+<body>
+    <h1>Network Monitor Dashboard <span id="last-update" style="font-size:0.7rem;color:#484f58;font-weight:400;margin-left:12px"></span></h1>
+
+    <!-- Summary cards -->
+    <div class="summary" id="summary"></div>
+
+    <!-- Device list -->
+    <h2>Devices</h2>
+    <div id="devices-container"></div>
+
+    <!-- Charts -->
+    <h2>Metrics</h2>
+    <div class="charts">
+        <div class="chart-box">
+            <canvas id="cpuChart"></canvas>
+        </div>
+        <div class="chart-box">
+            <canvas id="ramChart"></canvas>
+        </div>
+        <div class="chart-box">
+            <canvas id="pingChart"></canvas>
+        </div>
+        <div class="chart-box">
+            <canvas id="trafficChart"></canvas>
+        </div>
+    </div>
+
+    <!-- Alerts -->
+    <h2>Active Alerts</h2>
+    <div id="alerts-container"></div>
+
+    <script>
+    /* ---------- chart instances ---------- */
+    const chartDefaults = {
+        responsive: true,
+        animation: false,
+        scales: {
+            y: { beginAtZero: true, ticks: { color: '#8b949e' }, grid: { color: '#21262d' } },
+            x: { ticks: { color: '#8b949e' }, grid: { color: '#21262d' } }
+        },
+        plugins: { legend: { labels: { color: '#e1e4e8' } } }
+    };
+
+    const cpuChart = new Chart(document.getElementById('cpuChart'), {
+        type: 'bar',
+        data: { labels: [], datasets: [{ label: 'CPU %', data: [], backgroundColor: '#58a6ff' }] },
+        options: { ...chartDefaults, plugins: { ...chartDefaults.plugins, title: { display: true, text: 'CPU Load', color: '#e1e4e8' } } }
+    });
+
+    const ramChart = new Chart(document.getElementById('ramChart'), {
+        type: 'bar',
+        data: { labels: [], datasets: [{ label: 'RAM MB', data: [], backgroundColor: '#3fb950' }] },
+        options: { ...chartDefaults, plugins: { ...chartDefaults.plugins, title: { display: true, text: 'RAM Used (MB)', color: '#e1e4e8' } } }
+    });
+
+    const pingChart = new Chart(document.getElementById('pingChart'), {
+        type: 'bar',
+        data: { labels: [], datasets: [{ label: 'Ping ms', data: [], backgroundColor: '#d29922' }] },
+        options: { ...chartDefaults, plugins: { ...chartDefaults.plugins, title: { display: true, text: 'Ping Latency (ms)', color: '#e1e4e8' } } }
+    });
+
+    const trafficChart = new Chart(document.getElementById('trafficChart'), {
+        type: 'bar',
+        data: { labels: [], datasets: [
+            { label: 'RX MB', data: [], backgroundColor: '#58a6ff' },
+            { label: 'TX MB', data: [], backgroundColor: '#f78166' }
+        ] },
+        options: { ...chartDefaults, plugins: { ...chartDefaults.plugins, title: { display: true, text: 'Interface Traffic (MB)', color: '#e1e4e8' } } }
+    });
+
+    /* ---------- render functions ---------- */
+    function renderSummary(devices, alerts) {
+        const total = devices.length;
+        const online = devices.filter(d => d.ping_ms !== null).length;
+        const offline = total - online;
+        const alertCount = alerts.length;
+
+        document.getElementById('summary').innerHTML =
+            `<div class="card"><div class="value">${total}</div><div class="label">Total Devices</div></div>` +
+            `<div class="card"><div class="value" style="color:#3fb950">${online}</div><div class="label">Online</div></div>` +
+            `<div class="card"><div class="value" style="color:#f85149">${offline}</div><div class="label">Offline</div></div>` +
+            `<div class="card"><div class="value" style="color:#d29922">${alertCount}</div><div class="label">Active Alerts</div></div>`;
+    }
+
+    function renderDevices(devices) {
+        const el = document.getElementById('devices-container');
+        if (!devices.length) { el.innerHTML = '<div class="empty">No devices yet</div>'; return; }
+
+        let html = '<table class="devices-table"><thead><tr>' +
+            '<th>Status</th><th>Name</th><th>IP</th><th>Type</th><th>CPU</th><th>RAM</th><th>Disk</th><th>Ping</th><th>Uptime</th>' +
+            '</tr></thead><tbody>';
+
+        for (const d of devices) {
+            const online = d.ping_ms !== null;
+            const statusCls = online ? 'online' : 'offline';
+            const cpu = d.cpu_load !== null ? d.cpu_load + '%' : '—';
+            const ram = d.ram_used_mb !== null ? d.ram_used_mb + ' MB' : '—';
+            const disk = d.disk_used_pct !== null ? d.disk_used_pct + '%' : '—';
+            const ping = d.ping_ms !== null ? d.ping_ms + ' ms' : '—';
+            const uptime = d.uptime_seconds !== null ? formatUptime(d.uptime_seconds) : '—';
+
+            html += `<tr>` +
+                `<td><span class="status ${statusCls}"></span></td>` +
+                `<td>${esc(d.name)}</td><td>${esc(d.ip)}</td><td>${esc(d.type)}</td>` +
+                `<td>${cpu}</td><td>${ram}</td><td>${disk}</td><td>${ping}</td><td>${uptime}</td></tr>`;
+        }
+        html += '</tbody></table>';
+        el.innerHTML = html;
+    }
+
+    function renderAlerts(alerts) {
+        const el = document.getElementById('alerts-container');
+        if (!alerts.length) { el.innerHTML = '<div class="empty">No active alerts</div>'; return; }
+
+        let html = '<table class="alerts-table"><thead><tr>' +
+            '<th>Time</th><th>Device</th><th>Severity</th><th>Message</th>' +
+            '</tr></thead><tbody>';
+
+        for (const a of alerts) {
+            const sevCls = 'sev-' + (a.severity || 'info');
+            const time = a.created_at ? new Date(a.created_at).toLocaleString() : '—';
+            html += `<tr><td>${time}</td><td>${esc(a.device_name || '—')}</td>` +
+                `<td class="${sevCls}">${esc(a.severity || '—')}</td>` +
+                `<td>${esc(a.message)}</td></tr>`;
+        }
+        html += '</tbody></table>';
+        el.innerHTML = html;
+    }
+
+    function updateCharts(devices) {
+        // CPU
+        const cpuDevices = devices.filter(d => d.cpu_load !== null);
+        cpuChart.data.labels = cpuDevices.map(d => d.name);
+        cpuChart.data.datasets[0].data = cpuDevices.map(d => d.cpu_load);
+        cpuChart.update();
+
+        // RAM
+        const ramDevices = devices.filter(d => d.ram_used_mb !== null);
+        ramChart.data.labels = ramDevices.map(d => d.name);
+        ramChart.data.datasets[0].data = ramDevices.map(d => d.ram_used_mb);
+        ramChart.update();
+
+        // Ping
+        const pingDevices = devices.filter(d => d.ping_ms !== null);
+        pingChart.data.labels = pingDevices.map(d => d.name);
+        pingChart.data.datasets[0].data = pingDevices.map(d => d.ping_ms);
+        pingChart.update();
+
+        // Traffic — aggregate per device
+        const trafficLabels = [];
+        const rxData = [];
+        const txData = [];
+        for (const d of devices) {
+            if (d.interfaces && d.interfaces.length) {
+                for (const iface of d.interfaces) {
+                    trafficLabels.push(d.name + '/' + iface.name);
+                    rxData.push(iface.rx_bytes ? +(iface.rx_bytes / 1048576).toFixed(2) : 0);
+                    txData.push(iface.tx_bytes ? +(iface.tx_bytes / 1048576).toFixed(2) : 0);
+                }
+            }
+        }
+        trafficChart.data.labels = trafficLabels;
+        trafficChart.data.datasets[0].data = rxData;
+        trafficChart.data.datasets[1].data = txData;
+        trafficChart.update();
+    }
+
+    /* ---------- helpers ---------- */
+    function formatUptime(sec) {
+        if (sec === null) return '—';
+        const d = Math.floor(sec / 86400);
+        const h = Math.floor((sec % 86400) / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        if (d > 0) return d + 'd ' + h + 'h';
+        if (h > 0) return h + 'h ' + m + 'm';
+        return m + 'm';
+    }
+
+    function esc(str) {
+        if (!str) return '';
+        const el = document.createElement('span');
+        el.textContent = str;
+        return el.innerHTML;
+    }
+
+    /* ---------- data fetching ---------- */
+    async function refresh() {
+        try {
+            const res = await fetch('/api/metrics');
+            const data = await res.json();
+            renderSummary(data.devices, data.alerts);
+            renderDevices(data.devices);
+            updateCharts(data.devices);
+            renderAlerts(data.alerts);
+
+            // Show last collection + refresh time
+            const collected = data.last_collected
+                ? 'Data: ' + new Date(data.last_collected).toLocaleTimeString()
+                : '';
+            const now = 'Refreshed: ' + new Date().toLocaleTimeString();
+            document.getElementById('last-update').textContent = collected + '  |  ' + now;
+        } catch (err) {
+            console.error('Fetch error:', err);
+        }
+    }
+
+    // Initial load
+    refresh();
+
+    // Auto-refresh every 10 seconds
+    setInterval(refresh, 10000);
+    </script>
+</body>
+</html>
