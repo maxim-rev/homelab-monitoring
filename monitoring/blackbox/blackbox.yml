@@ -1,0 +1,8 @@
+# blackbox_exporter modules. Prometheus picks one with ?module=icmp.
+modules:
+  icmp:
+    prober: icmp
+    timeout: 5s
+    icmp:
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false

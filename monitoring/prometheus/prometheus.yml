@@ -1,0 +1,51 @@
+# Prometheus for network-monitor v2 (ADR 0001). Runs next to v1, which is untouched.
+# Targets use the lab's RFC1918 addresses, the same as the defaults in .env.example.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          device: prometheus
+
+  # node_exporter on the Linux VM (port 9100, reachable from the Docker host only).
+  - job_name: node
+    static_configs:
+      - targets: ["192.168.10.10:9100"]
+        labels:
+          device: linux-vm
+
+  - job_name: blackbox
+    static_configs:
+      - targets: ["blackbox-exporter:9115"]
+        labels:
+          device: blackbox-exporter
+
+  # ICMP reachability of every device. packet loss = 1 - avg_over_time(probe_success[5m])
+  - job_name: icmp
+    metrics_path: /probe
+    params:
+      module: [icmp]
+    static_configs:
+      - targets: ["10.0.3.1"]
+        labels:
+          device: CHR-1
+      - targets: ["10.0.2.2"]
+        labels:
+          device: CHR-2
+      - targets: ["10.0.3.2"]
+        labels:
+          device: CHR-3
+      - targets: ["192.168.10.10"]
+        labels:
+          device: linux-vm
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115

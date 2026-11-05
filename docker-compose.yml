@@ -68,9 +68,44 @@ services:
       start_period: 20s
     command: gunicorn --bind 0.0.0.0:8000 --workers 2 --timeout 120 --access-logfile - app:app
 
+  # --- v2 monitoring stack (ADR 0001), runs in parallel with v1 ---
+  # No ports are published: Prometheus is reached only from inside monitor-net
+  # (or with `docker compose exec prometheus wget -qO- localhost:9090/...`).
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prom_data:/prometheus
+    depends_on:
+      - blackbox-exporter
+    networks:
+      - monitor-net
+    restart: unless-stopped
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.27.0
+    container_name: blackbox-exporter
+    command:
+      - --config.file=/etc/blackbox/blackbox.yml
+    volumes:
+      - ./monitoring/blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    # Raw sockets for ICMP.
+    cap_add:
+      - NET_RAW
+    networks:
+      - monitor-net
+    restart: unless-stopped
+
 networks:
   monitor-net:
     driver: bridge
 
 volumes:
   pg_data:
+  prom_data:
