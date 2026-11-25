@@ -2,6 +2,10 @@
 # Targets use the lab's RFC1918 addresses (canonical list: the lab's address plan).
 # CHR-1/2/3 and the Linux VM match the defaults in .env.example; CHR-FW (172.20.0.254,
 # its DMZ leg) is watched by v2 only, so v1's .env.example does not list it.
+#
+# Addresses stay in this file: every stored series names the device, never its address.
+# `instance` is set from the `device` label, because anonymous Grafana viewers can send
+# any PromQL query and must not see lab addresses in the result.
 global:
   scrape_interval: 30s
   evaluation_interval: 30s
@@ -19,6 +23,9 @@ scrape_configs:
       - targets: ["192.168.10.10:9100"]
         labels:
           device: linux-vm
+    relabel_configs:
+      - source_labels: [device]
+        target_label: instance
 
   - job_name: blackbox
     static_configs:
@@ -58,7 +65,7 @@ scrape_configs:
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
-      - source_labels: [__param_target]
+      - source_labels: [device]
         target_label: instance
       - target_label: __address__
         replacement: snmp-exporter:9116
@@ -87,7 +94,7 @@ scrape_configs:
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
-      - source_labels: [__param_target]
+      - source_labels: [device]
         target_label: instance
       - target_label: __address__
         replacement: blackbox-exporter:9115

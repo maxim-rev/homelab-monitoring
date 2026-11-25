@@ -1,0 +1,14 @@
+# Loads every JSON file in /etc/grafana/dashboards at start and every 30 s.
+# Changes go into the files in git (monitoring/grafana/dashboards/), not the UI:
+# allowUiUpdates is off, so a provisioned dashboard cannot be saved from Grafana.
+apiVersion: 1
+
+providers:
+  - name: network-monitor
+    type: file
+    folder: ""
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards
