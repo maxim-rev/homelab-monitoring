@@ -1,5 +1,7 @@
 # Prometheus for network-monitor v2 (ADR 0001). Runs next to v1, which is untouched.
-# Targets use the lab's RFC1918 addresses, the same as the defaults in .env.example.
+# Targets use the lab's RFC1918 addresses (canonical list: the lab's address plan).
+# CHR-1/2/3 and the Linux VM match the defaults in .env.example; CHR-FW (172.20.0.254,
+# its DMZ leg) is watched by v2 only, so v1's .env.example does not list it.
 global:
   scrape_interval: 30s
   evaluation_interval: 30s
@@ -24,12 +26,52 @@ scrape_configs:
         labels:
           device: blackbox-exporter
 
+  - job_name: snmp-exporter
+    static_configs:
+      - targets: ["snmp-exporter:9116"]
+        labels:
+          device: snmp-exporter
+
+  # SNMPv3 from every router. Traffic in bit/s: rate(ifHCInOctets[5m]) * 8.
+  # CHR-FW is asked on its DMZ address, the others on the addresses that the
+  # DMZ -> LAN rule on CHR-FW lets through (list dmz-lab-routers).
+  - job_name: snmp
+    metrics_path: /snmp
+    scrape_interval: 60s
+    scrape_timeout: 30s
+    params:
+      auth: [chr_v3]
+      module: [system, if_mib, hrDevice, hrStorage]
+    static_configs:
+      - targets: ["172.20.0.254"]
+        labels:
+          device: CHR-FW
+      - targets: ["10.0.3.1"]
+        labels:
+          device: CHR-1
+      - targets: ["10.0.2.2"]
+        labels:
+          device: CHR-2
+      - targets: ["10.0.3.2"]
+        labels:
+          device: CHR-3
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: snmp-exporter:9116
+
   # ICMP reachability of every device. packet loss = 1 - avg_over_time(probe_success[5m])
   - job_name: icmp
     metrics_path: /probe
     params:
       module: [icmp]
     static_configs:
+      - targets: ["172.20.0.254"]
+        labels:
+          device: CHR-FW
       - targets: ["10.0.3.1"]
         labels:
           device: CHR-1

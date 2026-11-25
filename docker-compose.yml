@@ -84,6 +84,7 @@ services:
       - prom_data:/prometheus
     depends_on:
       - blackbox-exporter
+      - snmp-exporter
     networks:
       - monitor-net
     restart: unless-stopped
@@ -98,6 +99,27 @@ services:
     # Raw sockets for ICMP.
     cap_add:
       - NET_RAW
+    networks:
+      - monitor-net
+    restart: unless-stopped
+
+  # SNMPv3 to the MikroTik routers: traffic, CPU, memory, uptime.
+  # The image's own snmp.yml holds the modules; auth.yml adds the SNMPv3 user,
+  # whose secrets are read from the environment below.
+  snmp-exporter:
+    image: prom/snmp-exporter:v0.31.0
+    container_name: snmp-exporter
+    command:
+      - --config.file=/etc/snmp_exporter/snmp.yml
+      - --config.file=/etc/snmp_exporter/auth.yml
+      - --config.expand-environment-variables
+    environment:
+      # `:?` makes `docker compose up` stop with a clear message if one is unset.
+      SNMP_USERNAME: ${SNMP_USERNAME:?set SNMP_USERNAME in .env}
+      SNMP_AUTH_PASSWORD: ${SNMP_AUTH_PASSWORD:?set SNMP_AUTH_PASSWORD in .env}
+      SNMP_PRIV_PASSWORD: ${SNMP_PRIV_PASSWORD:?set SNMP_PRIV_PASSWORD in .env}
+    volumes:
+      - ./monitoring/snmp/auth.yml:/etc/snmp_exporter/auth.yml:ro
     networks:
       - monitor-net
     restart: unless-stopped

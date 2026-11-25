@@ -1,0 +1,17 @@
+# SNMPv3 credentials for the MikroTik routers (ticket: SNMP collection).
+# Loaded next to the snmp.yml that ships with the image, which already holds the
+# modules (system, if_mib, hrDevice, hrStorage). This file adds only the auth.
+#
+# The values come from .env: snmp_exporter runs with
+# --config.expand-environment-variables and refuses to start if one is missing.
+# authPriv = the request is signed (SHA) and encrypted (AES); the same user,
+# passwords and protocols are set on every router in /snmp community.
+auths:
+  chr_v3:
+    version: 3
+    security_level: authPriv
+    username: ${SNMP_USERNAME}
+    password: ${SNMP_AUTH_PASSWORD}
+    auth_protocol: SHA
+    priv_protocol: AES
+    priv_password: ${SNMP_PRIV_PASSWORD}
