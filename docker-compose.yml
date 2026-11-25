@@ -137,6 +137,9 @@ services:
     environment:
       GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:?set GRAFANA_ROOT_URL in .env}
       GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      # Off by default, so the ~11 MB of JS/CSS goes out uncompressed.
+      # The server's uplink is slow (about 1 Mbit/s): every megabyte costs seconds.
+      GF_SERVER_ENABLE_GZIP: "true"
       # Used only when the grafana_data volume is created; later changes:
       # docker compose exec grafana grafana cli admin reset-admin-password <new>
       GF_SECURITY_ADMIN_USER: admin
