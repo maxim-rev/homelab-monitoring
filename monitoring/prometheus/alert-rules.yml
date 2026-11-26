@@ -14,8 +14,10 @@
 # stopped answering must not resolve. Before DeviceDown fires (two minutes after the
 # last answered ping) that sends a false resolved message ("memory back below 90 %")
 # although nothing was fixed. While DeviceDown fires it is worse: the resolved message
-# is muted, Alertmanager keeps the alert as sent, and the next firing of the same
-# alert on that device is not sent for repeat_interval (a year).
+# is muted. Prometheus re-sends a resolved alert every minute for 15 minutes, so if the
+# muting DeviceDown ends within that time the message only comes late. If it lasts
+# longer, Alertmanager keeps the alert as sent, and the next firing of the same alert
+# on that device is not sent for repeat_interval (a year).
 # ExporterDown and HighLatency drop out of their expr the moment the device stops
 # answering ping. Their expr ends with (both alike: change them together)
 #   or max without (alertname, alertstate, severity) (ALERTS{alertname="<own name>", alertstate="firing"})
@@ -33,10 +35,15 @@
 # answers ping holds them as well: without data nothing is "back below"; ExporterDown
 # reports the failure.
 # An alert that already fires stays firing as long as its data is missing. It
-# resolves only on real data and, if its device was down, no earlier than DeviceDown,
-# when nothing inhibits its resolved message any more. A pending alert is not held. While held, $value is 1: the
+# resolves only on real data and, if its device was down, about when DeviceDown does.
+# A pending alert is not held. While held, $value is 1: the
 # firing message went out with the real value, and the resolved message does not
-# use $value. A Prometheus restart during an outage can lose the hold (ALERTS is
+# use $value.
+# The hold has two limits. A short gap is accepted: an alert of a device behind a
+# recovering router, or one evaluated just before its own DeviceDown, can resolve up
+# to one ping or evaluation interval (30 s, both from prometheus.yml) while a
+# DeviceDown still mutes it; its resolved message then comes a minute or two late.
+# And a Prometheus restart during an outage can lose the hold (ALERTS is
 # looked back on for 5 minutes only). Test after any change:
 # scripts/dev/check-resolve-under-inhibit.py.
 #
