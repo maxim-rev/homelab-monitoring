@@ -81,10 +81,36 @@ services:
       - --storage.tsdb.retention.time=30d
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
       - prom_data:/prometheus
     depends_on:
       - blackbox-exporter
       - snmp-exporter
+      - alertmanager
+    networks:
+      - monitor-net
+    restart: unless-stopped
+
+  # Receives the alerts from Prometheus, deduplicates them, keeps devices behind a
+  # failed router quiet and sends Telegram messages, "resolved" included.
+  # start.sh puts the token and chat id from .env into the config at start.
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    container_name: alertmanager
+    entrypoint: ["/bin/sh", "/etc/alertmanager/start.sh"]
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set TELEGRAM_BOT_TOKEN in .env}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?set TELEGRAM_CHAT_ID in .env}
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./monitoring/alertmanager/start.sh:/etc/alertmanager/start.sh:ro
+      - ./monitoring/alertmanager/templates:/etc/alertmanager/templates:ro
+      # Silences and the record of sent notifications survive a restart, so an
+      # alert that is still firing is not sent again.
+      - am_data:/alertmanager
+    # The generated config with the secrets lives in memory only.
+    tmpfs:
+      - /tmp
     networks:
       - monitor-net
     restart: unless-stopped
@@ -180,3 +206,4 @@ volumes:
   pg_data:
   prom_data:
   grafana_data:
+  am_data:

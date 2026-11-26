@@ -1,0 +1,163 @@
+# Unit tests for ../alert-rules.yml. Run (CI does it in the Prometheus image):
+#   promtool test rules monitoring/prometheus/tests/alert-rules.test.yml
+# Series are written in expanding notation: '1 0x10' is 1, then 0 for ten steps.
+rule_files:
+  - ../alert-rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  # The Linux VM stops answering at 30 s: pending until 2 min later, then firing.
+  # Its node_exporter fails at the same time, but that is DeviceDown's job.
+  - name: a stopped VM raises DeviceDown only
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="icmp", instance="linux-vm", device="linux-vm"}'
+        values: "1 0x10"
+      - series: 'up{job="node", instance="linux-vm", device="linux-vm"}'
+        values: "1 0x10"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: DeviceDown
+        exp_alerts: []
+      - eval_time: 2m30s
+        alertname: DeviceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              alertname: DeviceDown
+              job: icmp
+              instance: linux-vm
+              device: linux-vm
+            exp_annotations:
+              summary: "linux-vm does not answer ping."
+      - eval_time: 5m
+        alertname: ExporterDown
+        exp_alerts: []
+
+  # The VM answers ping again at 3m30s; node_exporter answers 90 s later. That gap
+  # is shorter than ExporterDown's two minutes, so it is no alert.
+  - name: a slow exporter after a reboot is no alert
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="icmp", instance="linux-vm", device="linux-vm"}'
+        values: "0x6 1x12"
+      - series: 'up{job="node", instance="linux-vm", device="linux-vm"}'
+        values: "0x9 1x9"
+    alert_rule_test:
+      - eval_time: 4m30s
+        alertname: ExporterDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DeviceDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: ExporterDown
+        exp_alerts: []
+
+  - name: an exporter that fails while the device answers raises ExporterDown
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="icmp", instance="CHR-2", device="CHR-2"}'
+        values: "1x10"
+      - series: 'up{job="snmp", instance="CHR-2", device="CHR-2"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ExporterDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              alertname: ExporterDown
+              job: snmp
+              instance: CHR-2
+              device: CHR-2
+            exp_annotations:
+              summary: "CHR-2: Prometheus cannot scrape job snmp."
+
+  - name: only the watched links raise InterfaceDown
+    interval: 30s
+    input_series:
+      - series: 'ifOperStatus{job="snmp", instance="CHR-1", device="CHR-1", ifName="ether2"}'
+        values: "1 2x10"
+      - series: 'ifOperStatus{job="snmp", instance="CHR-1", device="CHR-1", ifName="ether4"}'
+        values: "2x10"
+      - series: 'ifOperStatus{job="snmp", instance="CHR-3", device="CHR-3", ifName="ether2"}'
+        values: "2x10"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: InterfaceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              alertname: InterfaceDown
+              job: snmp
+              instance: CHR-1
+              device: CHR-1
+              ifName: ether2
+            exp_annotations:
+              summary: "CHR-1: interface ether2 is down."
+
+  # 240 of 256 MB is 93.75 %; below 90 % nothing fires.
+  - name: router memory above 90 % for ten minutes raises HighMemory
+    interval: 1m
+    input_series:
+      - series: 'hrStorageUsed{job="snmp", instance="CHR-1", device="CHR-1", hrStorageDescr="main memory"}'
+        values: "240x15"
+      - series: 'hrStorageSize{job="snmp", instance="CHR-1", device="CHR-1", hrStorageDescr="main memory"}'
+        values: "256x15"
+      - series: 'hrStorageUsed{job="snmp", instance="CHR-2", device="CHR-2", hrStorageDescr="main memory"}'
+        values: "210x15"
+      - series: 'hrStorageSize{job="snmp", instance="CHR-2", device="CHR-2", hrStorageDescr="main memory"}'
+        values: "256x15"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HighMemory
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: HighMemory
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              alertname: HighMemory
+              device: CHR-1
+            exp_annotations:
+              summary: "CHR-1: memory at 94 %, above 90 %."
+
+  - name: Linux CPU above 85 % for ten minutes raises HighCpu
+    interval: 1m
+    input_series:
+      # Idle grows by 6 s per minute: 10 % idle, so 90 % load.
+      - series: 'node_cpu_seconds_total{job="node", instance="linux-vm", device="linux-vm", cpu="0", mode="idle"}'
+        values: "0+6x20"
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: HighCpu
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              alertname: HighCpu
+              device: linux-vm
+            exp_annotations:
+              summary: "linux-vm: CPU at 90 %, above 85 %."
+
+  - name: slow ping for five minutes raises HighLatency
+    interval: 30s
+    input_series:
+      - series: 'probe_icmp_duration_seconds{job="icmp", instance="CHR-3", device="CHR-3", phase="rtt"}'
+        values: "0.15x12"
+      - series: 'probe_success{job="icmp", instance="CHR-3", device="CHR-3"}'
+        values: "1x12"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HighLatency
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              alertname: HighLatency
+              job: icmp
+              instance: CHR-3
+              device: CHR-3
+              phase: rtt
+            exp_annotations:
+              summary: "CHR-3: ping round trip 150ms, above 100 ms."

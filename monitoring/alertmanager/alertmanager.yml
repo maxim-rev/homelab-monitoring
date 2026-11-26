@@ -1,0 +1,56 @@
+# Alertmanager for network-monitor v2 (ADR 0001): one Telegram chat, deduplication,
+# a "resolved" message, and silence for devices behind a failed router.
+#
+# This file is a template. start.sh replaces __TELEGRAM_CHAT_ID__ with the value
+# from .env and writes the bot token to /tmp/telegram-token when the container
+# starts, so neither is in git.
+global:
+  resolve_timeout: 5m
+
+templates:
+  - /etc/alertmanager/templates/*.tmpl
+
+route:
+  receiver: telegram
+  # One message per alert and device.
+  group_by: [alertname, device]
+  # Collects the alerts of a group before the first message. Longer than one
+  # evaluation (30 s), so when a router goes down, its alert is already here
+  # when the alerts of the devices behind it are checked against the inhibit rules.
+  group_wait: 45s
+  # How soon a change in a group is sent, "resolved" included.
+  group_interval: 1m
+  # A firing alert is sent once and not again while it lasts (dev-notes/domain.md).
+  # start.sh keeps the record of sent notifications as long, or it would be
+  # forgotten after the default 120 h and the alert sent again.
+  repeat_interval: 8760h
+
+receivers:
+  - name: telegram
+    telegram_configs:
+      - bot_token_file: /tmp/telegram-token
+        chat_id: __TELEGRAM_CHAT_ID__
+        parse_mode: HTML
+        message: '{{ template "telegram.message" . }}'
+        send_resolved: true
+
+# The path from the Docker host to each device (see the lab's network
+# architecture): CHR-FW -> CHR-1 -> CHR-2 -> linux-vm, and CHR-1 -> CHR-3.
+# When a router stops answering, everything behind it stops too; only the
+# router is reported. A new device needs a line here.
+inhibit_rules:
+  - source_matchers: [alertname = DeviceDown, device = CHR-FW]
+    target_matchers: ['device =~ "CHR-1|CHR-2|CHR-3|linux-vm"']
+  - source_matchers: [alertname = DeviceDown, device = CHR-1]
+    target_matchers: ['device =~ "CHR-2|CHR-3|linux-vm"']
+  - source_matchers: [alertname = DeviceDown, device = CHR-2]
+    target_matchers: [device = linux-vm]
+
+  # A device that does not answer has no other alerts worth reading.
+  - source_matchers: [alertname = DeviceDown]
+    target_matchers: [alertname != DeviceDown]
+    equal: [device]
+
+  # Without snmp_exporter no router can be scraped: report the exporter only.
+  - source_matchers: [alertname = ExporterDown, device = snmp-exporter]
+    target_matchers: [alertname = ExporterDown, job = snmp]

@@ -10,6 +10,15 @@ global:
   scrape_interval: 30s
   evaluation_interval: 30s
 
+# Alert rules; Alertmanager sends them to Telegram.
+rule_files:
+  - /etc/prometheus/alert-rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 scrape_configs:
   - job_name: prometheus
     static_configs:
@@ -38,6 +47,12 @@ scrape_configs:
       - targets: ["snmp-exporter:9116"]
         labels:
           device: snmp-exporter
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+        labels:
+          device: alertmanager
 
   # SNMPv3 from every router. Traffic in bit/s: rate(ifHCInOctets[5m]) * 8.
   # CHR-FW is asked on its DMZ address, the others on the addresses that the

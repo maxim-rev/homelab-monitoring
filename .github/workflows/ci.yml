@@ -42,6 +42,35 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  monitoring:
+    name: Monitoring config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The same image versions as docker-compose.yml, so the check matches production.
+      - name: Check Prometheus config and alert rules
+        run: >
+          docker run --rm --entrypoint /bin/promtool
+          -v "$PWD/monitoring/prometheus:/etc/prometheus:ro"
+          prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+
+      - name: Test alert rules
+        run: >
+          docker run --rm --entrypoint /bin/promtool
+          -v "$PWD/monitoring/prometheus:/etc/prometheus:ro"
+          prom/prometheus:v3.5.0 test rules /etc/prometheus/tests/alert-rules.test.yml
+
+      # start.sh fills in the chat id at container start; a dummy one stands in here.
+      - name: Check Alertmanager config
+        run: |
+          mkdir -p "$RUNNER_TEMP/am"
+          sed 's/__TELEGRAM_CHAT_ID__/123456789/' monitoring/alertmanager/alertmanager.yml > "$RUNNER_TEMP/am/alertmanager.yml"
+          docker run --rm --entrypoint /bin/amtool \
+            -v "$RUNNER_TEMP/am:/config:ro" \
+            -v "$PWD/monitoring/alertmanager/templates:/etc/alertmanager/templates:ro" \
+            prom/alertmanager:v0.28.1 check-config /config/alertmanager.yml
+
   test:
     name: Tests
     runs-on: ubuntu-latest

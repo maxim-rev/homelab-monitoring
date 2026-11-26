@@ -1,0 +1,92 @@
+# Alert rules for network-monitor v2 (ADR 0001). Prometheus evaluates them every 30 s
+# and hands firing alerts to Alertmanager, which deduplicates them, applies the
+# inhibit rules (a device behind a failed router stays quiet) and sends Telegram.
+#
+# Thresholds are starting values: adjust them to what the graphs show.
+# `for:` keeps one missed probe or a short spike from raising an alert.
+# Every alert carries `device` (the device name, never an address); Alertmanager
+# groups and inhibits by it.
+#
+# Unit tests: tests/alert-rules.test.yml next to this file (promtool test rules).
+groups:
+  - name: devices
+    rules:
+      - alert: DeviceDown
+        expr: probe_success{job="icmp"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.device }} does not answer ping."
+
+      # A failed scrape while the device still answers ping. When the device is down,
+      # DeviceDown says it all, so this rule stays silent; and after a reboot the
+      # exporter has two minutes to start before it counts as down.
+      # The icmp job is left out: its scrapes go to blackbox_exporter, whose own
+      # job reports it.
+      - alert: ExporterDown
+        expr: up{job!="icmp"} == 0 unless on (device) probe_success{job="icmp"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.device }}: Prometheus cannot scrape job {{ $labels.job }}."
+
+      - alert: HighLatency
+        expr: probe_icmp_duration_seconds{job="icmp", phase="rtt"} > 0.1 and on (device) probe_success{job="icmp"} == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.device }}: ping round trip {{ $value | humanizeDuration }}, above 100 ms."
+
+  - name: load
+    rules:
+      - alert: HighCpu
+        expr: |
+          avg by (device) (hrProcessorLoad{job="snmp"}) > 85
+          or
+          100 - avg by (device) (rate(node_cpu_seconds_total{job="node", mode="idle"}[5m])) * 100 > 85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.device }}: CPU at {{ $value | printf \"%.0f\" }} %, above 85 %."
+
+      # The CHRs have 256 MB and run at about 80 % normally, hence 90 %.
+      - alert: HighMemory
+        expr: |
+          100 * sum by (device) (hrStorageUsed{job="snmp", hrStorageDescr="main memory"})
+              / sum by (device) (hrStorageSize{job="snmp", hrStorageDescr="main memory"}) > 90
+          or
+          100 * (1 - avg by (device) (node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"})) > 90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.device }}: memory at {{ $value | printf \"%.0f\" }} %, above 90 %."
+
+      - alert: DiskAlmostFull
+        expr: 100 * (1 - node_filesystem_avail_bytes{job="node", mountpoint="/"} / node_filesystem_size_bytes{job="node", mountpoint="/"}) > 85
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.device }}: disk / at {{ $value | printf \"%.0f\" }} %, above 85 %."
+
+  - name: interfaces
+    rules:
+      # Only the links that carry the lab: the WAN, DMZ and router-to-router links and
+      # the Linux VM segment. CHR-1 ether4 and CHR-3 ether2 have no link on purpose.
+      # A new link (vmbr7 on CHR-3 ether2) has to be added here.
+      - alert: InterfaceDown
+        expr: |
+          ifOperStatus{job="snmp", device="CHR-FW", ifName=~"ether[1-3]"} != 1
+          or ifOperStatus{job="snmp", device="CHR-1", ifName=~"ether[1-3]"} != 1
+          or ifOperStatus{job="snmp", device="CHR-2", ifName=~"ether[12]"} != 1
+          or ifOperStatus{job="snmp", device="CHR-3", ifName="ether1"} != 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.device }}: interface {{ $labels.ifName }} is down."

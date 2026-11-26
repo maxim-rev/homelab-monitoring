@@ -1,0 +1,7 @@
+{{/* One Telegram message per group: a line per alert, with the device name and the summary. No addresses. */}}
+{{ define "telegram.message" -}}
+{{ range .Alerts -}}
+{{ if eq .Status "firing" }}🔴 <b>FIRING</b>{{ else }}✅ <b>RESOLVED</b>{{ end }} {{ .Labels.alertname }} · <b>{{ .Labels.device }}</b> · {{ .Labels.severity }}
+{{ .Annotations.summary }}
+{{ end -}}
+{{ end }}
