@@ -36,6 +36,57 @@ tests:
         alertname: ExporterDown
         exp_alerts: []
 
+  # linux-vm stops answering at 90 s; DeviceDown fires at 3m30s. blackbox_exporter
+  # stops at 5m: the probe goes stale and the icmp scrape fails (up = 0). Missing
+  # data is not "answers again": DeviceDown stays firing. blackbox_exporter is back
+  # at 10m and the VM still does not answer: DeviceDown goes on.
+  - name: DeviceDown stays firing while blackbox_exporter is stopped
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="icmp", instance="linux-vm", device="linux-vm"}'
+        values: "1x2 0x6 stale _x9 0x5"
+      - series: 'up{job="icmp", instance="linux-vm", device="linux-vm"}'
+        values: "1x9 0x9 1x5"
+    alert_rule_test:
+      - eval_time: 3m30s
+        alertname: DeviceDown
+        exp_alerts: &device_down_linux_vm
+          - exp_labels:
+              severity: critical
+              alertname: DeviceDown
+              job: icmp
+              instance: linux-vm
+              device: linux-vm
+            exp_annotations:
+              summary: "linux-vm does not answer ping."
+              resolved_summary: "linux-vm answers ping again."
+      - eval_time: 5m
+        alertname: DeviceDown
+        exp_alerts: *device_down_linux_vm
+      - eval_time: 9m30s
+        alertname: DeviceDown
+        exp_alerts: *device_down_linux_vm
+      - eval_time: 12m
+        alertname: DeviceDown
+        exp_alerts: *device_down_linux_vm
+
+  # As above, but the VM came back while blackbox_exporter was stopped: the first
+  # probe after 10m answers, and DeviceDown resolves on real data.
+  - name: DeviceDown resolves on the first probe after blackbox_exporter is back
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="icmp", instance="linux-vm", device="linux-vm"}'
+        values: "1x2 0x6 stale _x9 1x5"
+      - series: 'up{job="icmp", instance="linux-vm", device="linux-vm"}'
+        values: "1x9 0x9 1x5"
+    alert_rule_test:
+      - eval_time: 9m30s
+        alertname: DeviceDown
+        exp_alerts: *device_down_linux_vm
+      - eval_time: 10m
+        alertname: DeviceDown
+        exp_alerts: []
+
   # The VM answers ping again at 3m30s; node_exporter answers 90 s later. That gap
   # is shorter than ExporterDown's two minutes, so it is no alert.
   - name: a slow exporter after a reboot is no alert
@@ -132,6 +183,61 @@ tests:
         alertname: ExporterDown
         exp_alerts: *exporter_down_linux_vm
 
+  # node_exporter fails at 0: ExporterDown fires at 2m. The VM stops answering at 3m,
+  # blackbox_exporter stops at 6m and is back at 10m, the VM still down. ExporterDown
+  # reads the exporter's own scrape, which still fails: it stays firing throughout.
+  - name: ExporterDown stays firing while blackbox_exporter is stopped
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="icmp", instance="linux-vm", device="linux-vm"}'
+        values: "1x5 0x5 stale _x7 0x5"
+      - series: 'up{job="icmp", instance="linux-vm", device="linux-vm"}'
+        values: "1x11 0x7 1x5"
+      - series: 'up{job="node", instance="linux-vm", device="linux-vm"}'
+        values: "0x25"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ExporterDown
+        exp_alerts: *exporter_down_linux_vm
+      - eval_time: 9m30s
+        alertname: ExporterDown
+        exp_alerts: *exporter_down_linux_vm
+      - eval_time: 12m
+        alertname: ExporterDown
+        exp_alerts: *exporter_down_linux_vm
+
+
+  # linux-vm stops at 1m, ping and node_exporter together: DeviceDown, and no
+  # ExporterDown (the device is down, not its exporter). blackbox_exporter stops from
+  # 5m to 10m; the VM answers ping again at 12m and node_exporter 90 s later, within
+  # its two minutes after a reboot. Unknown reachability counts as down for
+  # ExporterDown, so no ExporterDown fires at any point (a held one would reach
+  # Telegram once DeviceDown stops muting it).
+  - name: a device down while blackbox_exporter is stopped raises no ExporterDown
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="icmp", instance="linux-vm", device="linux-vm"}'
+        values: "1x1 0x7 stale _x9 0x3 1x6"
+      - series: 'up{job="icmp", instance="linux-vm", device="linux-vm"}'
+        values: "1x9 0x9 1x10"
+      - series: 'up{job="node", instance="linux-vm", device="linux-vm"}'
+        values: "1x1 0x24 1x3"
+    alert_rule_test:
+      - eval_time: 7m30s
+        alertname: ExporterDown
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: ExporterDown
+        exp_alerts: []
+      - eval_time: 12m30s
+        alertname: ExporterDown
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: ExporterDown
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: ExporterDown
+        exp_alerts: []
   - name: only the watched links raise InterfaceDown
     interval: 30s
     input_series:
@@ -320,6 +426,38 @@ tests:
         alertname: DeviceDown
         exp_alerts: []
       - eval_time: 27m
+        alertname: HighLatency
+        exp_alerts: []
+
+  # HighLatency fires at 5m. blackbox_exporter stops at 6m: the round trip and the
+  # probe go stale, the icmp scrape fails. Missing data is not "back below 100 ms":
+  # HighLatency stays firing. At 10m the probes are back, fast: it resolves.
+  - name: HighLatency stays firing while blackbox_exporter is stopped
+    interval: 30s
+    input_series:
+      - series: 'probe_icmp_duration_seconds{job="icmp", instance="CHR-3", device="CHR-3", phase="rtt"}'
+        values: "0.15x11 stale _x7 0.02x5"
+      - series: 'probe_success{job="icmp", instance="CHR-3", device="CHR-3"}'
+        values: "1x11 stale _x7 1x5"
+      - series: 'up{job="icmp", instance="CHR-3", device="CHR-3"}'
+        values: "1x11 0x7 1x5"
+    alert_rule_test:
+      # While held, $value is 1 (see the rules file); the firing message went out
+      # at 5m with 150ms.
+      - eval_time: 9m30s
+        alertname: HighLatency
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              alertname: HighLatency
+              job: icmp
+              instance: CHR-3
+              device: CHR-3
+              phase: rtt
+            exp_annotations:
+              summary: "CHR-3: ping round trip 1s, above 100 ms."
+              resolved_summary: "CHR-3: ping round trip back below 100 ms."
+      - eval_time: 10m
         alertname: HighLatency
         exp_alerts: []
 

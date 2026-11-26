@@ -19,9 +19,10 @@
 # longer, Alertmanager keeps the alert as sent, and the next firing of the same alert
 # on that device is not sent for repeat_interval (a year).
 # ExporterDown and HighLatency drop out of their expr the moment the device stops
-# answering ping. Their expr ends with (both alike: change them together)
+# answering ping, or its probe goes missing (see "Held while the probe is missing"
+# below). Their expr ends with (both alike: change them together)
 #   or max without (alertname, alertstate, severity) (ALERTS{alertname="<own name>", alertstate="firing"})
-#        and on (device) probe_success{job="icmp"} == 0
+#        and on (device) (probe_success{job="icmp"} == 0 or up{job="icmp"} == 0)
 # HighCpu, HighMemory, DiskAlmostFull and InterfaceDown read the device's own scrape
 # (SNMP or node_exporter), which can fail up to one scrape interval before the ping
 # probe does; its series go stale at once (only HighCpu on a Linux VM goes on from
@@ -34,6 +35,15 @@
 # would delay every true resolved message). An exporter that fails while the device
 # answers ping holds them as well: without data nothing is "back below"; ExporterDown
 # reports the failure.
+# Held while the probe is missing: when blackbox_exporter stops, every probe series
+# goes stale and the icmp scrape fails (up{job="icmp"} = 0, in the same scrape).
+# No probe is not an answer, so reachability is unknown, and unknown counts as down:
+# DeviceDown ends with the hold above with the up part only (probe_success == 0 is
+# its own condition), and ExporterDown also stays silent while it is unknown, as for
+# a down device (a new one would reach Telegram once DeviceDown stops muting it).
+# The load and interface rules need nothing more: they read the device's own scrape,
+# which goes on. ReachabilityUnknown reports the exporter when every probe is
+# missing; a single probe whose scrape fails holds its alerts without a message.
 # An alert that already fires stays firing as long as its data is missing. It
 # resolves only on real data and, if its device was down, about when DeviceDown does.
 # A pending alert is not held. While held, $value is 1: the
@@ -51,8 +61,14 @@
 groups:
   - name: devices
     rules:
+      # The second half holds an alert that already fires while its probe cannot be
+      # scraped (see "Held while the probe is missing" at the top).
       - alert: DeviceDown
-        expr: probe_success{job="icmp"} == 0
+        expr: |
+          probe_success{job="icmp"} == 0
+          or
+          max without (alertname, alertstate, severity) (ALERTS{alertname="DeviceDown", alertstate="firing"})
+            and on (device) up{job="icmp"} == 0
         for: 2m
         labels:
           severity: critical
@@ -60,19 +76,21 @@ groups:
           summary: "{{ $labels.device }} does not answer ping."
           resolved_summary: "{{ $labels.device }} answers ping again."
 
-      # A failed scrape while the device still answers ping. When the device is down,
-      # DeviceDown says it all, so this rule stays silent; and after a reboot the
-      # exporter has two minutes to start before it counts as down.
+      # A failed scrape while the device still answers ping. When the device is down
+      # or its reachability is unknown, DeviceDown and ReachabilityUnknown say it all,
+      # so this rule stays silent; and after a reboot the exporter has two minutes to
+      # start before it counts as down.
       # The icmp and blackbox jobs are left out: both fail together when
       # blackbox_exporter stops, and ReachabilityUnknown reports that as critical.
       # The second half holds an alert that already fires while its device does not
-      # answer ping (see "Held while the device is down" at the top).
+      # answer ping or its probe is missing (see "Held while the device is down" at
+      # the top).
       - alert: ExporterDown
         expr: |
-          up{job!~"icmp|blackbox"} == 0 unless on (device) probe_success{job="icmp"} == 0
+          up{job!~"icmp|blackbox"} == 0 unless on (device) (probe_success{job="icmp"} == 0 or up{job="icmp"} == 0)
           or
           max without (alertname, alertstate, severity) (ALERTS{alertname="ExporterDown", alertstate="firing"})
-            and on (device) probe_success{job="icmp"} == 0
+            and on (device) (probe_success{job="icmp"} == 0 or up{job="icmp"} == 0)
         for: 2m
         labels:
           severity: warning
@@ -85,7 +103,7 @@ groups:
           probe_icmp_duration_seconds{job="icmp", phase="rtt"} > 0.1 and on (device) probe_success{job="icmp"} == 1
           or
           max without (alertname, alertstate, severity) (ALERTS{alertname="HighLatency", alertstate="firing"})
-            and on (device) probe_success{job="icmp"} == 0
+            and on (device) (probe_success{job="icmp"} == 0 or up{job="icmp"} == 0)
         for: 5m
         labels:
           severity: warning
@@ -178,7 +196,8 @@ groups:
           summary: "The alerting path works; healthchecks.io reports when this stops."
 
       # blackbox_exporter stopped (or the icmp job is gone): every probe_success series
-      # disappears, so DeviceDown and HighLatency cannot fire for any device. Critical,
+      # disappears, so DeviceDown and HighLatency cannot newly fire for any device
+      # (the firing ones are held). Critical,
       # like a device that is down. ExporterDown leaves the blackbox job to this rule,
       # so one message arrives; an inhibit rule instead would let a stray ExporterDown
       # through when the probes come back before the exporter's own scrape.
