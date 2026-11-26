@@ -322,3 +322,98 @@ tests:
       - eval_time: 27m
         alertname: HighLatency
         exp_alerts: []
+
+  # CHR-1 runs with memory at 94 % and ether2 down: InterfaceDown fires at 1m,
+  # HighMemory at 10m. CHR-1 stops at 15m. Its SNMP scrape fails first (up = 0,
+  # its series go stale at once), ping one minute later, at 16m; DeviceDown fires
+  # at 18m. Without the hold both alerts would resolve at 15m, before DeviceDown
+  # can inhibit them, and send a false resolved message. CHR-1 is back at 40m,
+  # memory at 47 %, ether2 up: all three alerts resolve together.
+  - name: load and interface alerts resolve together with DeviceDown after a long outage
+    interval: 30s
+    input_series:
+      - series: 'hrStorageUsed{job="snmp", instance="CHR-1", device="CHR-1", hrStorageDescr="main memory"}'
+        values: "240x29 stale _x49 120x5"
+      - series: 'hrStorageSize{job="snmp", instance="CHR-1", device="CHR-1", hrStorageDescr="main memory"}'
+        values: "256x29 stale _x49 256x5"
+      - series: 'ifOperStatus{job="snmp", instance="CHR-1", device="CHR-1", ifName="ether2"}'
+        values: "2x29 stale _x49 1x5"
+      - series: 'up{job="snmp", instance="CHR-1", device="CHR-1"}'
+        values: "1x29 0x49 1x5"
+      - series: 'probe_success{job="icmp", instance="CHR-1", device="CHR-1"}'
+        values: "1x31 0x47 1x5"
+    alert_rule_test:
+      - eval_time: 14m30s
+        alertname: HighMemory
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              alertname: HighMemory
+              device: CHR-1
+            exp_annotations:
+              summary: "CHR-1: memory at 94 %, above 90 %."
+              resolved_summary: "CHR-1: memory back below 90 %."
+      # The scrape has failed, CHR-1 still answers ping. While held, $value is 1
+      # (see the rules file); the firing message went out at 10m with 94 %.
+      - eval_time: 15m30s
+        alertname: HighMemory
+        exp_alerts: &high_memory_chr1_held
+          - exp_labels:
+              severity: warning
+              alertname: HighMemory
+              device: CHR-1
+            exp_annotations:
+              summary: "CHR-1: memory at 1 %, above 90 %."
+              resolved_summary: "CHR-1: memory back below 90 %."
+      - eval_time: 15m30s
+        alertname: InterfaceDown
+        exp_alerts: &interface_down_chr1_ether2
+          - exp_labels:
+              severity: critical
+              alertname: InterfaceDown
+              job: snmp
+              instance: CHR-1
+              device: CHR-1
+              ifName: ether2
+            exp_annotations:
+              summary: "CHR-1: interface ether2 is down."
+              resolved_summary: "CHR-1: interface ether2 is up again."
+      - eval_time: 15m30s
+        alertname: DeviceDown
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: DeviceDown
+        exp_alerts: &device_down_chr1
+          - exp_labels:
+              severity: critical
+              alertname: DeviceDown
+              job: icmp
+              instance: CHR-1
+              device: CHR-1
+            exp_annotations:
+              summary: "CHR-1 does not answer ping."
+              resolved_summary: "CHR-1 answers ping again."
+      - eval_time: 18m
+        alertname: HighMemory
+        exp_alerts: *high_memory_chr1_held
+      - eval_time: 18m
+        alertname: InterfaceDown
+        exp_alerts: *interface_down_chr1_ether2
+      - eval_time: 39m30s
+        alertname: DeviceDown
+        exp_alerts: *device_down_chr1
+      - eval_time: 39m30s
+        alertname: HighMemory
+        exp_alerts: *high_memory_chr1_held
+      - eval_time: 39m30s
+        alertname: InterfaceDown
+        exp_alerts: *interface_down_chr1_ether2
+      - eval_time: 40m
+        alertname: DeviceDown
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: HighMemory
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: InterfaceDown
+        exp_alerts: []
