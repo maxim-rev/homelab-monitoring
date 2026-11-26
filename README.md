@@ -5,8 +5,6 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 v1 ran on [lab-edge.de](https://lab-edge.de) until it was replaced by v2.
-This repository starts from a snapshot of v1 (tag `v1.0`); the history of its
-development is not published.
 
 A self-hosted network monitoring system for a Proxmox-based homelab. The collector polls three MikroTik CHR routers and a Linux VM via their native APIs, stores time-series metrics in PostgreSQL, and serves them through a Flask dashboard with live charts and alert tracking.
 
@@ -110,12 +108,16 @@ can otherwise present its own key and read the SSH credentials in clear.
 
 ## Environment variables
 
-Loaded and validated in [`app/config.py`](app/config.py); a working template
-with dev-safe defaults lives in [`.env.example`](.env.example). A missing
-required value fails fast at startup with
-`Missing required environment variable: <NAME>`.
+A working template with dev-safe defaults lives in
+[`.env.example`](.env.example). The collector and the dashboard
+([`app/config.py`](app/config.py)), the site
+([`landing/config.py`](landing/config.py)) and `docker-compose.yml` itself
+check the values.
 
-### Required secrets (no default)
+### Required (no default)
+
+The collector and the dashboard stop at startup without these, with
+`Missing required environment variable: <NAME>`:
 
 | Variable | Description |
 |---|---|
@@ -124,6 +126,21 @@ required value fails fast at startup with
 | `MIKROTIK_PASSWORD` | RouterOS API password, shared by CHR-1/2/3 |
 | `LINUX_SSH_USERNAME` | SSH username for the monitored Linux VM |
 | `LINUX_SSH_PASSWORD` | SSH password for the monitored Linux VM |
+
+`docker compose` refuses to run at all without these (every command,
+`docker compose config` included), with
+`required variable <NAME> is missing a value: set <NAME> in .env`:
+
+| Variable | Description |
+|---|---|
+| `SNMP_USERNAME` | SNMPv3 user on the routers, read by snmp-exporter |
+| `SNMP_AUTH_PASSWORD` | SNMPv3 authentication password, at least 8 characters |
+| `SNMP_PRIV_PASSWORD` | SNMPv3 privacy (encryption) password, at least 8 characters |
+| `GRAFANA_ROOT_URL` | Public Grafana address including the `/grafana/` sub-path |
+| `GRAFANA_ADMIN_PASSWORD` | Grafana admin password; applies only when the `grafana_data` volume is first created |
+| `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather; Alertmanager sends alerts with it |
+| `TELEGRAM_CHAT_ID` | Chat the bot writes alerts to (a group's id starts with `-100`) |
+| `HEALTHCHECKS_PING_URL` | healthchecks.io ping URL for the `Watchdog` alert (dead man's switch); keep it secret |
 
 ### Everything else (has a default)
 
@@ -145,6 +162,9 @@ required value fails fast at startup with
 | `CHR2_HOST`, `CHR2_PORT`, `CHR2_ENABLED` | `10.0.2.2`, `8728`, `true` | CHR-2 RouterOS API endpoint |
 | `CHR3_HOST`, `CHR3_PORT`, `CHR3_ENABLED` | `10.0.3.2`, `8728`, `true` | CHR-3 RouterOS API endpoint |
 | `LINUX_VM_HOST`, `LINUX_VM_PORT`, `LINUX_VM_ENABLED` | `192.168.10.10`, `22`, `true` | Monitored Linux VM SSH endpoint |
+| `SITE_SOURCE_URL` | empty | Site link to the public repository; hidden while empty. Each `SITE_*` value is `https://...` or a path starting with a single `/`; anything else stops the site at startup |
+| `SITE_DASHBOARD_URL` | empty | Site link to the dashboards, e.g. `/grafana/`; hidden while empty |
+| `SITE_GITHUB_PROFILE_URL` | empty | Site footer link to a GitHub profile; hidden while empty |
 
 Host defaults above match the reference lab topology in
 [Network topology](#network-topology) — override them in `.env` to point at
@@ -238,9 +258,10 @@ guest is a virtual machine. The diagrams show the private addressing only.
 
 ![Layer 3 overview: subnets and gateways](docs/diagrams/homelab-l3.png)
 
-The collector on `docker-01` (Docker segment, behind CHR-3) reaches the three
-routers and the monitored Linux VM (`ubuntu-server`, behind CHR-2) through the
-hub router CHR-1.
+The collector on `docker-01` sits in a DMZ on the third leg of the edge firewall
+CHR-FW. It reaches the three routers and the monitored Linux VM (`ubuntu-server`,
+behind CHR-2) through CHR-FW and the hub router CHR-1; the firewall allows only
+the ports the collector needs.
 
 More views, with draw.io sources next to them in [`docs/diagrams/`](docs/diagrams/):
 

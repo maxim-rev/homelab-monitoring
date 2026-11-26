@@ -51,16 +51,18 @@ Only needed if you're replicating the reference lab, not to run the app:
 
 - `vmbr0` — public uplink bridge, Proxmox management (`203.0.113.10`)
 - `vmbr1` (`172.16.0.0/28`) — management segment: Proxmox, the edge firewall
-  (`CHR-FW`) and the Docker host's second NIC
+  (`CHR-FW`). The Docker host's second NIC is also on it, but has no link
+  except during OS updates
 - `vmbr2`–`vmbr4` — point-to-point links chaining `CHR-FW` through the hub
-  router (`CHR-1`) out to two segment gateways (`CHR-2`, `CHR-3`)
+  router (`CHR-1`) out to the Linux segment gateway (`CHR-2`) and a leaf router (`CHR-3`)
 - `vmbr5` (`192.168.10.0/24`) — Linux VM segment (monitored target only)
-- `vmbr6` (`172.20.0.0/24`) — Docker host segment (runs the app)
+- `vmbr6` (`172.20.0.0/24`) — Docker host segment (runs the app), a DMZ on a third interface of `CHR-FW`
 
 Each MikroTik CHR exposes the RouterOS API on port 8728 to the collector;
-routing between segments passes through `CHR-1` as the hub. The collector on
+routing between lab segments passes through `CHR-1` as the hub. The collector on
 the Docker host reaches the routers and the Linux VM through its segment
-gateway `CHR-3` and the hub.
+gateway, the edge firewall `CHR-FW`, which allows only the collector's ports
+(API 8728, SNMP, SSH, ICMP) from the Docker host into the lab.
 
 Diagrams: see the main [README](../README.md#network-topology) and
 [`docs/diagrams/`](diagrams/).
@@ -98,12 +100,38 @@ pytest tests/
 
 ## 3. Production deployment
 
+The server pulls this repository with a **read-only deploy key**: a key
+that is added to this one repository (GitHub → repository → Settings → Deploy
+keys, "Allow write access" left off), never to an account. It can read this
+repository and nothing else, so a stolen server cannot push code or read
+other repositories. Create the key on the server and point `github.com` at it
+first, so no other key is offered:
+
+```bash
+ssh-keygen -t ed25519 -N '' -C "deploy key" -f ~/.ssh/network-monitor-deploy
+printf 'Host github.com\n  HostName github.com\n  User git\n  IdentityFile ~/.ssh/network-monitor-deploy\n  IdentitiesOnly yes\n' >> ~/.ssh/config
+cat ~/.ssh/network-monitor-deploy.pub     # add this line as the deploy key
+ssh -T git@github.com                     # expect: Hi <owner>/<repository>! You've successfully authenticated
+```
+
+To switch an existing checkout, run `git remote set-url origin <ssh-url>`,
+then `git fetch origin`, `git reset --hard origin/main` and
+`docker compose up -d --build` in the same directory. Keep the directory:
+the PostgreSQL volume is named after it, and a fresh clone elsewhere starts
+with an empty database.
+
 ```bash
 cd /opt
-git clone <your-repo-url> network-monitor
+git clone git@github.com:<owner>/<repository>.git network-monitor
 cd network-monitor
 cp .env.example .env
-# edit .env with real credentials — never commit this file
+# edit .env with real credentials — never commit this file. Required, no default:
+#   POSTGRES_PASSWORD, MIKROTIK_USERNAME, MIKROTIK_PASSWORD,
+#   LINUX_SSH_USERNAME, LINUX_SSH_PASSWORD,
+#   SNMP_USERNAME, SNMP_AUTH_PASSWORD, SNMP_PRIV_PASSWORD,
+#   GRAFANA_ROOT_URL, GRAFANA_ADMIN_PASSWORD,
+#   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, HEALTHCHECKS_PING_URL
+# (what each one is: README "Environment variables")
 
 # SSH host keys for the monitored Linux target. Do this BEFORE the first `up`:
 # Docker creates a directory at a missing bind-mount source, and the symptom is
@@ -241,7 +269,8 @@ depends on the environment.
 | `Connection failed to <device> (<host>:<port>)` in collector logs | RouterOS API disabled or blocked by firewall on that CHR | Enable `/ip service api` on the router; allow the port from the collector's host/segment |
 | `SSH connection failed to <device>` in collector logs | Wrong SSH credentials, host unreachable, or `sshd` not listening | Check `LINUX_SSH_USERNAME`/`LINUX_SSH_PASSWORD`, network reachability, and that `sshd` is running |
 | `Host unreachable: <device>` warning alert | ICMP blocked between the collector and the device | Expected if ping is firewalled on that segment; verify the intended firewall rules match |
-| Collector or web container exits immediately with `Missing required environment variable: <NAME>` | A required secret is unset in `.env` | Set the five required secrets — see [Environment variables](../README.md#environment-variables) |
+| Collector or web container exits immediately with `Missing required environment variable: <NAME>` | A required secret is unset in `.env` | Set the secrets the collector and the dashboard check — see [Environment variables](../README.md#environment-variables) |
+| Every `docker compose` command stops with `required variable <NAME> is missing a value: set <NAME> in .env` | A secret the v2 stack needs (SNMP, Grafana, Telegram, healthchecks.io) is unset or empty in `.env` | Set it in `.env` — the full list is in [Environment variables](../README.md#environment-variables) |
 | Collector fails to connect to the database on first start | Race between collector startup and Postgres becoming ready | `docker-compose.yml` already sets `depends_on: condition: service_healthy`; if running Postgres manually outside Compose, wait for `pg_isready` first |
 
 ## 8. Rollback
