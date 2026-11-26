@@ -4,8 +4,8 @@
 #
 # Thresholds are starting values: adjust them to what the graphs show.
 # `for:` keeps one missed probe or a short spike from raising an alert.
-# Every alert carries `device` (the device name, never an address); Alertmanager
-# groups and inhibits by it.
+# Every alert but Watchdog carries `device` (the device name, never an address);
+# Alertmanager groups and inhibits by it.
 # `resolved_summary` is the text of the resolved message: what holds now. It must
 # not use $value: a resolved alert keeps the annotations of its last firing evaluation.
 # A threshold appears in the expr and in both texts: change all three together.
@@ -56,13 +56,13 @@ groups:
       # A failed scrape while the device still answers ping. When the device is down,
       # DeviceDown says it all, so this rule stays silent; and after a reboot the
       # exporter has two minutes to start before it counts as down.
-      # The icmp job is left out: its scrapes go to blackbox_exporter, whose own
-      # job reports it.
+      # The icmp and blackbox jobs are left out: both fail together when
+      # blackbox_exporter stops, and ReachabilityUnknown reports that as critical.
       # The second half holds an alert that already fires while its device does not
       # answer ping (see "Held while the device is down" at the top).
       - alert: ExporterDown
         expr: |
-          up{job!="icmp"} == 0 unless on (device) probe_success{job="icmp"} == 0
+          up{job!~"icmp|blackbox"} == 0 unless on (device) probe_success{job="icmp"} == 0
           or
           max without (alertname, alertstate, severity) (ALERTS{alertname="ExporterDown", alertstate="firing"})
             and on (device) probe_success{job="icmp"} == 0
@@ -155,3 +155,32 @@ groups:
         annotations:
           summary: "{{ $labels.device }}: interface {{ $labels.ifName }} is down."
           resolved_summary: "{{ $labels.device }}: interface {{ $labels.ifName }} is up again."
+
+  # The monitoring stack watches itself (ADR 0003).
+  - name: monitoring
+    rules:
+      # Always firing. Alertmanager sends it to healthchecks.io about once a minute,
+      # never to Telegram; when the pings stop (Prometheus, Alertmanager or docker-01
+      # down), healthchecks.io writes through @HealthchecksBot. A silence that matches every alert
+      # must leave Watchdog out.
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: "The alerting path works; healthchecks.io reports when this stops."
+
+      # blackbox_exporter stopped (or the icmp job is gone): every probe_success series
+      # disappears, so DeviceDown and HighLatency cannot fire for any device. Critical,
+      # like a device that is down. ExporterDown leaves the blackbox job to this rule,
+      # so one message arrives; an inhibit rule instead would let a stray ExporterDown
+      # through when the probes come back before the exporter's own scrape.
+      - alert: ReachabilityUnknown
+        expr: absent(probe_success{job="icmp"})
+        for: 2m
+        labels:
+          severity: critical
+          device: blackbox-exporter
+        annotations:
+          summary: "No ping probe arrives: the reachability of every device is unknown."
+          resolved_summary: "Ping probes arrive again."

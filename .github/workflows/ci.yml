@@ -71,6 +71,21 @@ jobs:
             -v "$PWD/monitoring/alertmanager/templates:/etc/alertmanager/templates:ro" \
             prom/alertmanager:v0.28.1 check-config /config/alertmanager.yml
 
+      # Watchdog goes to healthchecks.io only (ADR 0003); every other alert to Telegram.
+      # Uses the config written by the step above.
+      - name: Test Alertmanager routes
+        run: |
+          route() {
+            docker run --rm --entrypoint /bin/amtool \
+              -v "$RUNNER_TEMP/am:/config:ro" \
+              prom/alertmanager:v0.28.1 config routes test \
+              --config.file=/config/alertmanager.yml --verify.receivers="$1" "${@:2}"
+          }
+          route healthchecks alertname=Watchdog severity=none
+          route telegram alertname=DeviceDown device=CHR-1 severity=critical
+          route telegram alertname=ReachabilityUnknown device=blackbox-exporter severity=critical
+          route telegram alertname=HighMemory device=linux-vm severity=warning
+
       # Renders a firing alert, a resolved one and a resolved one whose rule has no
       # resolved_summary, and compares the text with what Telegram should get.
       - name: Render the Telegram template

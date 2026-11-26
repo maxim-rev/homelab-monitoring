@@ -1,6 +1,7 @@
 #!/bin/sh
 # Entry point of the alertmanager container (busybox sh). Puts the Telegram
-# secrets from the environment into the config, then starts Alertmanager.
+# secrets and the healthchecks.io ping URL from the environment into the config,
+# then starts Alertmanager.
 # /tmp is a tmpfs (see docker-compose.yml): the secrets never reach a volume.
 set -eu
 
@@ -12,8 +13,18 @@ case "${TELEGRAM_CHAT_ID#-}" in
     ;;
 esac
 
+# The ping URL of the dead man's switch (ADR 0003), such as https://hc-ping.com/<uuid>.
+case "$HEALTHCHECKS_PING_URL" in
+  https://?*) ;;
+  *)
+    echo "start.sh: HEALTHCHECKS_PING_URL must be the https ping URL of the healthchecks.io check" >&2
+    exit 1
+    ;;
+esac
+
 umask 077
 printf '%s' "$TELEGRAM_BOT_TOKEN" > /tmp/telegram-token
+printf '%s' "$HEALTHCHECKS_PING_URL" > /tmp/healthchecks-url
 sed "s/__TELEGRAM_CHAT_ID__/$TELEGRAM_CHAT_ID/" /etc/alertmanager/alertmanager.yml > /tmp/alertmanager.yml
 
 # An empty cluster address turns off the gossip of an Alertmanager cluster: there is one instance.

@@ -2,8 +2,8 @@
 # a "resolved" message, and silence for devices behind a failed router.
 #
 # This file is a template. start.sh replaces __TELEGRAM_CHAT_ID__ with the value
-# from .env and writes the bot token to /tmp/telegram-token when the container
-# starts, so neither is in git.
+# from .env and writes the bot token to /tmp/telegram-token and the healthchecks.io
+# ping URL to /tmp/healthchecks-url when the container starts, so none is in git.
 global:
   resolve_timeout: 5m
 
@@ -24,6 +24,16 @@ route:
   # start.sh keeps the record of sent notifications as long, or it would be
   # forgotten after the default 120 h and the alert sent again.
   repeat_interval: 8760h
+  routes:
+    # The dead man's switch (ADR 0003): the always-firing Watchdog pings the
+    # healthchecks.io check, never Telegram. Alertmanager re-sends only on a
+    # group_interval tick; a repeat_interval below it re-sends on every tick,
+    # so one ping a minute (exactly 1m would skip every other tick).
+    - matchers: [alertname = Watchdog]
+      receiver: healthchecks
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 30s
 
 receivers:
   - name: telegram
@@ -33,6 +43,13 @@ receivers:
         parse_mode: HTML
         message: '{{ template "telegram.message" . }}'
         send_resolved: true
+
+  # start.sh writes the check's ping URL (a secret: anyone holding it can ping)
+  # from .env. When the pings stop, healthchecks.io writes through @HealthchecksBot.
+  - name: healthchecks
+    webhook_configs:
+      - url_file: /tmp/healthchecks-url
+        send_resolved: false
 
 # The path from the Docker host to each device (see the lab's network
 # architecture): CHR-FW -> CHR-1 -> CHR-2 -> linux-vm, and CHR-1 -> CHR-3.

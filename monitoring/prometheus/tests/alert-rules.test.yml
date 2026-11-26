@@ -417,3 +417,75 @@ tests:
       - eval_time: 40m
         alertname: InterfaceDown
         exp_alerts: []
+
+  # Watchdog proves the path Prometheus -> Alertmanager -> healthchecks.io: it fires
+  # from the first evaluation on, with no data at all.
+  - name: Watchdog always fires
+    interval: 30s
+    input_series: []
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: Watchdog
+        exp_alerts: &watchdog
+          - exp_labels:
+              severity: none
+              alertname: Watchdog
+            exp_annotations:
+              summary: "The alerting path works; healthchecks.io reports when this stops."
+      - eval_time: 3h
+        alertname: Watchdog
+        exp_alerts: *watchdog
+
+  # blackbox_exporter stops at 90 s: every ping probe goes stale at once, and no
+  # device's reachability is known. Pending, then critical two minutes later; resolved
+  # when the probes come back at 10 min. Its own scrape fails too, but that says the
+  # same thing, so ExporterDown stays silent: one message, not two.
+  - name: a stopped blackbox_exporter raises ReachabilityUnknown only
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="icmp", instance="CHR-1", device="CHR-1"}'
+        values: "1x2 stale _x16 1x5"
+      - series: 'probe_success{job="icmp", instance="linux-vm", device="linux-vm"}'
+        values: "1x2 stale _x16 1x5"
+      - series: 'up{job="blackbox", instance="blackbox-exporter:9115", device="blackbox-exporter"}'
+        values: "1x2 0x17 1x5"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ExporterDown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ReachabilityUnknown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ReachabilityUnknown
+        exp_alerts: []
+      - eval_time: 3m30s
+        alertname: ReachabilityUnknown
+        exp_alerts: &reachability_unknown
+          - exp_labels:
+              severity: critical
+              alertname: ReachabilityUnknown
+              job: icmp
+              device: blackbox-exporter
+            exp_annotations:
+              summary: "No ping probe arrives: the reachability of every device is unknown."
+              resolved_summary: "Ping probes arrive again."
+      - eval_time: 9m30s
+        alertname: ReachabilityUnknown
+        exp_alerts: *reachability_unknown
+      - eval_time: 10m
+        alertname: ReachabilityUnknown
+        exp_alerts: []
+
+  # One probe missing is not this alert: the others still report.
+  - name: one missing probe is no ReachabilityUnknown
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="icmp", instance="CHR-1", device="CHR-1"}'
+        values: "1x2 stale _x15"
+      - series: 'probe_success{job="icmp", instance="linux-vm", device="linux-vm"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ReachabilityUnknown
+        exp_alerts: []
