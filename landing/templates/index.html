@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+
+{% block scripts %}
+  <script src="{{ url_for('static', filename='status.js') }}" defer></script>
+{% endblock %}
+
+{% block content %}
+{% block hero %}
+<p class="prompt"><span class="prompt-user">visitor@lab-edge</span>:~$ ./network-monitor --status</p>
+<header class="hero">
+  <h1>Network Monitor Lab</h1>
+  <p class="subtitle"># {{ device_counts }} in a Proxmox homelab, watched by Prometheus</p>
+  {%- if links.source or links.dashboard %}
+  <nav class="hero-links" aria-label="Project links">
+    {%- if links.source %}
+    <a href="{{ links.source }}">[source on github]</a>
+    {%- endif %}
+    {%- if links.dashboard %}
+    <a href="{{ links.dashboard }}">[live dashboard]</a>
+    {%- endif %}
+  </nav>
+  {%- endif %}
+</header>
+{% endblock %}
+
+{% block status %}
+<section class="status" aria-labelledby="status-title"
+         data-status-url="{{ url_for('api_status') }}"
+         data-last-success="{{ report.last_success_at | iso or '' }}">
+  <div class="status-head">
+    <h2 class="status-title" id="status-title">status</h2>
+    <span class="status-note" data-status-note aria-live="polite">
+      {%- if report.reachable -%}
+      Updated <time datetime="{{ report.checked_at | iso }}">{{ report.checked_at | clock }}</time> · refreshes every 30 s
+      {%- elif report.last_success_at -%}
+      Monitoring unreachable · last successful update <time datetime="{{ report.last_success_at | iso }}">{{ report.last_success_at | clock }}</time>
+      {%- else -%}
+      Monitoring unreachable · no successful update since the site started
+      {%- endif -%}
+    </span>
+  </div>
+  <div class="table-scroll">
+    <table class="status-table">
+      <thead>
+        <tr>
+          <th scope="col">DEVICE</th>
+          <th scope="col">STATE</th>
+          <th scope="col" class="num">UPTIME</th>
+          <th scope="col" class="num">LATENCY</th>
+        </tr>
+      </thead>
+      <tbody>
+        {%- for row in report.rows %}
+        <tr data-device="{{ row.name }}">
+          <td>{{ row.name }}</td>
+          <td class="state state-{{ row.state }}" data-field="state">{{ row.label }}</td>
+          <td class="num" data-field="availability">{{ row.availability }}</td>
+          <td class="num" data-field="latency">{{ row.latency }}</td>
+        </tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="status-legend">uptime: share of answered pings over the last 30 days · latency: the last ping</p>
+</section>
+{% endblock %}
+
+{% block architecture %}
+<section aria-labelledby="architecture-title">
+  <h2 class="section-title" id="architecture-title">architecture</h2>
+  <figure class="diagram-box">
+    {% include "partials/architecture.svg" %}
+    <figcaption>Visitors reach only nginx in the DMZ. Prometheus pulls from the lab through the firewall.</figcaption>
+  </figure>
+</section>
+{% endblock %}
+
+{% block technologies %}
+<section aria-labelledby="technologies-title">
+  <h2 class="section-title" id="technologies-title">technologies</h2>
+  <dl class="kv">
+    <dt>lab</dt><dd>Proxmox VE, MikroTik RouterOS (CHR), Linux</dd>
+    <dt>network</dt><dd>a DMZ on its own firewall leg, SNMPv3, WireGuard for admin access</dd>
+    <dt>collect</dt><dd>Prometheus, snmp_exporter, node_exporter, blackbox_exporter</dd>
+    <dt>show</dt><dd>Grafana (read-only), this page in Flask</dd>
+    <dt>alert</dt><dd>Alertmanager, Telegram, healthchecks.io</dd>
+    <dt>run</dt><dd>Docker Compose, nginx, Cloudflare</dd>
+    <dt>check</dt><dd>Python, pytest, promtool, GitHub Actions, gitleaks</dd>
+  </dl>
+</section>
+{% endblock %}
+
+{% block learned %}
+<section aria-labelledby="learned-title">
+  <h2 class="section-title" id="learned-title">what i learned</h2>
+  <ul class="dash-list">
+    <li><strong>Standard tools beat my own.</strong> Version one polled the routers with my own Python collectors into PostgreSQL. Prometheus and its exporters replaced them: less code to keep alive, and a new question is a query, not a feature.</li>
+    <li><strong>A public host belongs in a DMZ.</strong> The Docker host sits on its own leg of the firewall, apart from the lab, and the routers answer SNMP to it alone.</li>
+    <li><strong>Names, not addresses.</strong> Anyone viewing Grafana can send any query, so every series carries the device name and the addresses stay in the scrape config.</li>
+    <li><strong>Missing data is not a recovery.</strong> When a device or its probe goes silent, its alerts must not report "resolved". The rules hold them, and unit tests in CI replay each outage minute by minute.</li>
+    <li><strong>Someone has to watch the watcher.</strong> One alert always fires and pings a service outside the lab every minute. When the pings stop, I get a message that the monitoring itself is down.</li>
+    <li><strong>Measure before tuning.</strong> Grafana's first load took minutes. Measuring showed a slow uplink, not a slow server; compression cut the download to a quarter.</li>
+  </ul>
+</section>
+{% endblock %}
+{% endblock %}

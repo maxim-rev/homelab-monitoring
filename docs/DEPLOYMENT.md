@@ -81,6 +81,8 @@ docker compose up --build
 
 - Dashboard: [http://localhost:8000](http://localhost:8000) — published on
   `127.0.0.1` only, so it is reachable from the host and nowhere else
+- Site (`landing/`, v2): [http://localhost:8001](http://localhost:8001) — the
+  page with the live status page, read from Prometheus; also `127.0.0.1` only
 - PostgreSQL is not exposed on the host — reach it via
   `docker compose exec postgres psql -U <user> -d <db>`
 

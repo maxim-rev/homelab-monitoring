@@ -32,7 +32,7 @@ ignore = [
 ]
 
 [lint.isort]
-known-first-party = ["config", "db", "collector"]
+known-first-party = ["config", "db", "collector", "landing"]
 
 [lint.per-file-ignores]
 # The test module sets sys.path and dummy env vars before importing the

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="A Proxmox homelab with MikroTik routers and a Linux VM, monitored with Prometheus, Grafana and Alertmanager. Live status of every device.">
+  <title>{% block title %}Network Monitor Lab{% endblock %}</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+  {% block scripts %}{% endblock %}
+</head>
+<body>
+  <main class="wrap">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="wrap foot">
+    <span class="foot-prompt">$ exit</span>
+    {%- if links.github_profile %}
+    <a href="{{ links.github_profile }}">[github]</a>
+    {%- endif %}
+    {#- Impressum and Datenschutz go here once they exist: override this block. #}
+    {% block legal %}{% endblock %}
+  </footer>
+</body>
+</html>

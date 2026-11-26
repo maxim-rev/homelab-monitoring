@@ -199,6 +199,36 @@ services:
       - monitor-net
     restart: unless-stopped
 
+  # The site at lab-edge.de: one page with the status page, read from Prometheus.
+  # nginx on the host proxies / to it. No depends_on prometheus on purpose: with
+  # Prometheus stopped the page still opens and every device shows unknown.
+  landing:
+    build: ./landing
+    container_name: landing
+    environment:
+      PROMETHEUS_URL: http://prometheus:9090
+      # Optional: a link shows on the page only when its address is set.
+      SITE_SOURCE_URL: ${SITE_SOURCE_URL:-}
+      SITE_DASHBOARD_URL: ${SITE_DASHBOARD_URL:-}
+      SITE_GITHUB_PROFILE_URL: ${SITE_GITHUB_PROFILE_URL:-}
+    ports:
+      # Loopback only, like flask-web and grafana: nginx on the host is the public entry.
+      - "127.0.0.1:8001:8000"
+    networks:
+      - monitor-net
+    restart: unless-stopped
+    init: true
+    read_only: true
+    # gunicorn keeps its worker heartbeat files in /tmp.
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).status == 200 else 1)\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
 networks:
   monitor-net:
     driver: bridge

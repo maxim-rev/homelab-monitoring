@@ -1,2 +1,3 @@
 -r requirements.txt
+-r ../landing/requirements.txt
 pytest==9.0.3
