@@ -166,6 +166,11 @@ The collector and the dashboard stop at startup without these, with
 | `SITE_DASHBOARD_URL` | empty | Site link to the dashboards, e.g. `/grafana/`; hidden while empty |
 | `SITE_GITHUB_PROFILE_URL` | empty | Site footer link to a GitHub profile; hidden while empty |
 
+`docker-compose.yml` gives the `postgres` container the same `monitor`
+defaults for `POSTGRES_DB` and `POSTGRES_USER`, so with both unset the
+database and the app still agree. Change them before the first `up`: the
+postgres image reads them only when the `pg_data` volume is first created.
+
 Host defaults above match the reference lab topology in
 [Network topology](#network-topology) — override them in `.env` to point at
 your own devices; no code or database migration is required to add, remove,
