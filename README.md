@@ -123,7 +123,6 @@ The collector and the dashboard stop at startup without these, with
 
 | Variable | Description |
 |---|---|
-| `POSTGRES_PASSWORD` | PostgreSQL password for the `monitor` role |
 | `MIKROTIK_USERNAME` | RouterOS API username, shared by CHR-1/2/3 |
 | `MIKROTIK_PASSWORD` | RouterOS API password, shared by CHR-1/2/3 |
 | `LINUX_SSH_USERNAME` | SSH username for the monitored Linux VM |
@@ -135,6 +134,7 @@ The collector and the dashboard stop at startup without these, with
 
 | Variable | Description |
 |---|---|
+| `POSTGRES_PASSWORD` | PostgreSQL password for the `monitor` role; run outside Docker, the collector and the dashboard also stop without it |
 | `SNMP_USERNAME` | SNMPv3 user on the routers, read by snmp-exporter |
 | `SNMP_AUTH_PASSWORD` | SNMPv3 authentication password, at least 8 characters |
 | `SNMP_PRIV_PASSWORD` | SNMPv3 privacy (encryption) password, at least 8 characters |

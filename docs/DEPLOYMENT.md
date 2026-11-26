@@ -270,7 +270,7 @@ depends on the environment.
 | `SSH connection failed to <device>` in collector logs | Wrong SSH credentials, host unreachable, or `sshd` not listening | Check `LINUX_SSH_USERNAME`/`LINUX_SSH_PASSWORD`, network reachability, and that `sshd` is running |
 | `Host unreachable: <device>` warning alert | ICMP blocked between the collector and the device | Expected if ping is firewalled on that segment; verify the intended firewall rules match |
 | Collector or web container exits immediately with `Missing required environment variable: <NAME>` | A required secret is unset in `.env` | Set the secrets the collector and the dashboard check — see [Environment variables](../README.md#environment-variables) |
-| Every `docker compose` command stops with `required variable <NAME> is missing a value: set <NAME> in .env` | A secret the v2 stack needs (SNMP, Grafana, Telegram, healthchecks.io) is unset or empty in `.env` | Set it in `.env` — the full list is in [Environment variables](../README.md#environment-variables) |
+| Every `docker compose` command stops with `required variable <NAME> is missing a value: set <NAME> in .env` | `POSTGRES_PASSWORD` or a secret the v2 stack needs (SNMP, Grafana, Telegram, healthchecks.io) is unset or empty in `.env` | Set it in `.env` — the full list is in [Environment variables](../README.md#environment-variables) |
 | Collector fails to connect to the database on first start | Race between collector startup and Postgres becoming ready | `docker-compose.yml` already sets `depends_on: condition: service_healthy`; if running Postgres manually outside Compose, wait for `pg_isready` first |
 
 ## 8. Rollback
