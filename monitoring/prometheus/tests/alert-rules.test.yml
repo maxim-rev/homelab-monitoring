@@ -77,6 +77,50 @@ tests:
               summary: "CHR-2: Prometheus cannot scrape job snmp."
               resolved_summary: "CHR-2: Prometheus scrapes job snmp again."
 
+  # The exporter has failed since 0s, so ExporterDown fires at 2m. The VM answers
+  # ping for the last time at 4m and misses it at 4m30s: the expr drops ExporterDown
+  # at once, but keep_firing_for holds it until DeviceDown fires at 6m30s and its
+  # inhibit rule can mute the resolved message. 7m is 2m30s after the last answer
+  # and one evaluation after DeviceDown fired. Three minutes after the drop it resolves.
+  - name: ExporterDown keeps firing until DeviceDown fires
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="icmp", instance="linux-vm", device="linux-vm"}'
+        values: "1x8 0x8"
+      - series: 'up{job="node", instance="linux-vm", device="linux-vm"}'
+        values: "0x16"
+    alert_rule_test:
+      - eval_time: 6m30s
+        alertname: DeviceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              alertname: DeviceDown
+              job: icmp
+              instance: linux-vm
+              device: linux-vm
+            exp_annotations:
+              summary: "linux-vm does not answer ping."
+              resolved_summary: "linux-vm answers ping again."
+      - eval_time: 6m30s
+        alertname: ExporterDown
+        exp_alerts: &exporter_down_linux_vm
+          - exp_labels:
+              severity: warning
+              alertname: ExporterDown
+              job: node
+              instance: linux-vm
+              device: linux-vm
+            exp_annotations:
+              summary: "linux-vm: Prometheus cannot scrape job node."
+              resolved_summary: "linux-vm: Prometheus scrapes job node again."
+      - eval_time: 7m
+        alertname: ExporterDown
+        exp_alerts: *exporter_down_linux_vm
+      - eval_time: 7m30s
+        alertname: ExporterDown
+        exp_alerts: []
+
   - name: only the watched links raise InterfaceDown
     interval: 30s
     input_series:
@@ -167,3 +211,46 @@ tests:
             exp_annotations:
               summary: "CHR-3: ping round trip 150ms, above 100 ms."
               resolved_summary: "CHR-3: ping round trip back below 100 ms."
+
+  # HighLatency fires at 5m; CHR-3 answers ping for the last time at 6m. As with
+  # ExporterDown above, keep_firing_for holds it until DeviceDown fires at 8m30s;
+  # it resolves at 9m30s.
+  - name: HighLatency keeps firing until DeviceDown fires
+    interval: 30s
+    input_series:
+      - series: 'probe_icmp_duration_seconds{job="icmp", instance="CHR-3", device="CHR-3", phase="rtt"}'
+        values: "0.15x21"
+      - series: 'probe_success{job="icmp", instance="CHR-3", device="CHR-3"}'
+        values: "1x12 0x9"
+    alert_rule_test:
+      - eval_time: 8m30s
+        alertname: DeviceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              alertname: DeviceDown
+              job: icmp
+              instance: CHR-3
+              device: CHR-3
+            exp_annotations:
+              summary: "CHR-3 does not answer ping."
+              resolved_summary: "CHR-3 answers ping again."
+      - eval_time: 8m30s
+        alertname: HighLatency
+        exp_alerts: &high_latency_chr3
+          - exp_labels:
+              severity: warning
+              alertname: HighLatency
+              job: icmp
+              instance: CHR-3
+              device: CHR-3
+              phase: rtt
+            exp_annotations:
+              summary: "CHR-3: ping round trip 150ms, above 100 ms."
+              resolved_summary: "CHR-3: ping round trip back below 100 ms."
+      - eval_time: 9m
+        alertname: HighLatency
+        exp_alerts: *high_latency_chr3
+      - eval_time: 9m30s
+        alertname: HighLatency
+        exp_alerts: []
