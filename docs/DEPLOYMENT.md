@@ -86,7 +86,8 @@ docker compose up --build
 - Site (`landing/`, v2): [http://localhost:8001](http://localhost:8001) — the
   page with the live status page, read from Prometheus; also `127.0.0.1` only
 - PostgreSQL is not exposed on the host — reach it via
-  `docker compose exec postgres psql -U <user> -d <db>`
+  `docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'`
+  (the container's own variables, as in [Backups](#6-backups))
 
 Running the unit tests without containers requires the app's dependencies
 on your `PYTHONPATH` first — `tests/test_parsers.py` imports collector
@@ -244,15 +245,19 @@ is a natural next step but out of scope for the portfolio version.
 
 ## 6. Backups
 
-Minimal PostgreSQL dump/restore using the `postgres` service and the
-credentials from `.env` (`POSTGRES_USER`, `POSTGRES_DB`):
+Minimal PostgreSQL dump/restore using the `postgres` service. The commands
+run `sh -c` inside the container, so `POSTGRES_USER` and `POSTGRES_DB` come
+from the container's environment (the values from `.env`, or the `monitor`
+defaults that `docker-compose.yml` sets, see
+[Environment variables](../README.md#environment-variables)); the host shell
+does not need them exported:
 
 ```bash
 # backup
-docker compose exec -T postgres pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" > backup_$(date +%F).sql
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup_$(date +%F).sql
 
 # restore
-cat backup_YYYY-MM-DD.sql | docker compose exec -T postgres psql -U "$POSTGRES_USER" "$POSTGRES_DB"
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"' < backup_YYYY-MM-DD.sql
 ```
 
 This isn't wired into a scheduler. The straightforward way to make it
