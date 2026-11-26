@@ -31,6 +31,7 @@ tests:
               device: linux-vm
             exp_annotations:
               summary: "linux-vm does not answer ping."
+              resolved_summary: "linux-vm answers ping again."
       - eval_time: 5m
         alertname: ExporterDown
         exp_alerts: []
@@ -74,6 +75,7 @@ tests:
               device: CHR-2
             exp_annotations:
               summary: "CHR-2: Prometheus cannot scrape job snmp."
+              resolved_summary: "CHR-2: Prometheus scrapes job snmp again."
 
   - name: only the watched links raise InterfaceDown
     interval: 30s
@@ -97,6 +99,7 @@ tests:
               ifName: ether2
             exp_annotations:
               summary: "CHR-1: interface ether2 is down."
+              resolved_summary: "CHR-1: interface ether2 is up again."
 
   # 240 of 256 MB is 93.75 %; below 90 % nothing fires.
   - name: router memory above 90 % for ten minutes raises HighMemory
@@ -123,6 +126,7 @@ tests:
               device: CHR-1
             exp_annotations:
               summary: "CHR-1: memory at 94 %, above 90 %."
+              resolved_summary: "CHR-1: memory back below 90 %."
 
   - name: Linux CPU above 85 % for ten minutes raises HighCpu
     interval: 1m
@@ -140,6 +144,7 @@ tests:
               device: linux-vm
             exp_annotations:
               summary: "linux-vm: CPU at 90 %, above 85 %."
+              resolved_summary: "linux-vm: CPU back below 85 %."
 
   - name: slow ping for five minutes raises HighLatency
     interval: 30s
@@ -161,3 +166,4 @@ tests:
               phase: rtt
             exp_annotations:
               summary: "CHR-3: ping round trip 150ms, above 100 ms."
+              resolved_summary: "CHR-3: ping round trip back below 100 ms."

@@ -1,0 +1,6 @@
+🔴 <b>FIRING</b> DeviceDown · <b>CHR-2</b> · critical
+CHR-2 does not answer ping.
+✅ <b>RESOLVED</b> DeviceDown · <b>linux-vm</b> · critical
+linux-vm answers ping again.
+✅ <b>RESOLVED</b> NoResolvedText · <b>CHR-1</b> · warning
+CHR-1: a rule without resolved_summary.

@@ -6,6 +6,9 @@
 # `for:` keeps one missed probe or a short spike from raising an alert.
 # Every alert carries `device` (the device name, never an address); Alertmanager
 # groups and inhibits by it.
+# `resolved_summary` is the text of the resolved message: what holds now. It must
+# not use $value: a resolved alert keeps the annotations of its last firing evaluation.
+# A threshold appears in the expr and in both texts: change all three together.
 #
 # Unit tests: tests/alert-rules.test.yml next to this file (promtool test rules).
 groups:
@@ -18,6 +21,7 @@ groups:
           severity: critical
         annotations:
           summary: "{{ $labels.device }} does not answer ping."
+          resolved_summary: "{{ $labels.device }} answers ping again."
 
       # A failed scrape while the device still answers ping. When the device is down,
       # DeviceDown says it all, so this rule stays silent; and after a reboot the
@@ -31,6 +35,7 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.device }}: Prometheus cannot scrape job {{ $labels.job }}."
+          resolved_summary: "{{ $labels.device }}: Prometheus scrapes job {{ $labels.job }} again."
 
       - alert: HighLatency
         expr: probe_icmp_duration_seconds{job="icmp", phase="rtt"} > 0.1 and on (device) probe_success{job="icmp"} == 1
@@ -39,6 +44,7 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.device }}: ping round trip {{ $value | humanizeDuration }}, above 100 ms."
+          resolved_summary: "{{ $labels.device }}: ping round trip back below 100 ms."
 
   - name: load
     rules:
@@ -52,6 +58,7 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.device }}: CPU at {{ $value | printf \"%.0f\" }} %, above 85 %."
+          resolved_summary: "{{ $labels.device }}: CPU back below 85 %."
 
       # The CHRs have 256 MB and run at about 80 % normally, hence 90 %.
       - alert: HighMemory
@@ -65,6 +72,7 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.device }}: memory at {{ $value | printf \"%.0f\" }} %, above 90 %."
+          resolved_summary: "{{ $labels.device }}: memory back below 90 %."
 
       - alert: DiskAlmostFull
         expr: 100 * (1 - node_filesystem_avail_bytes{job="node", mountpoint="/"} / node_filesystem_size_bytes{job="node", mountpoint="/"}) > 85
@@ -73,6 +81,7 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.device }}: disk / at {{ $value | printf \"%.0f\" }} %, above 85 %."
+          resolved_summary: "{{ $labels.device }}: disk / back below 85 %."
 
   - name: interfaces
     rules:
@@ -90,3 +99,4 @@ groups:
           severity: critical
         annotations:
           summary: "{{ $labels.device }}: interface {{ $labels.ifName }} is down."
+          resolved_summary: "{{ $labels.device }}: interface {{ $labels.ifName }} is up again."

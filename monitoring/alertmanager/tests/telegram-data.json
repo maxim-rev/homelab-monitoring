@@ -1,0 +1,25 @@
+{
+  "receiver": "telegram",
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {"alertname": "DeviceDown", "device": "CHR-2", "severity": "critical"},
+      "annotations": {"summary": "CHR-2 does not answer ping.", "resolved_summary": "CHR-2 answers ping again."}
+    },
+    {
+      "status": "resolved",
+      "labels": {"alertname": "DeviceDown", "device": "linux-vm", "severity": "critical"},
+      "annotations": {"summary": "linux-vm does not answer ping.", "resolved_summary": "linux-vm answers ping again."}
+    },
+    {
+      "status": "resolved",
+      "labels": {"alertname": "NoResolvedText", "device": "CHR-1", "severity": "warning"},
+      "annotations": {"summary": "CHR-1: a rule without resolved_summary."}
+    }
+  ],
+  "groupLabels": {},
+  "commonLabels": {},
+  "commonAnnotations": {},
+  "externalURL": ""
+}

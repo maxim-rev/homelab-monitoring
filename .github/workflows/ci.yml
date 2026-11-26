@@ -71,6 +71,18 @@ jobs:
             -v "$PWD/monitoring/alertmanager/templates:/etc/alertmanager/templates:ro" \
             prom/alertmanager:v0.28.1 check-config /config/alertmanager.yml
 
+      # Renders a firing alert, a resolved one and a resolved one whose rule has no
+      # resolved_summary, and compares the text with what Telegram should get.
+      - name: Render the Telegram template
+        run: |
+          docker run --rm --entrypoint /bin/amtool \
+            -v "$PWD/monitoring/alertmanager:/am:ro" \
+            prom/alertmanager:v0.28.1 template render \
+            --template.glob='/am/templates/*.tmpl' \
+            --template.text='{{ template "telegram.message" . }}' \
+            --template.data=/am/tests/telegram-data.json > "$RUNNER_TEMP/telegram.txt"
+          diff -u monitoring/alertmanager/tests/telegram-expected.txt "$RUNNER_TEMP/telegram.txt"
+
   test:
     name: Tests
     runs-on: ubuntu-latest

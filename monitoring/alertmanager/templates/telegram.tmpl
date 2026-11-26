@@ -1,7 +1,8 @@
-{{/* One Telegram message per group: a line per alert, with the device name and the summary. No addresses. */}}
+{{/* One Telegram message per group: a line per alert, with the device name and the summary. No addresses.
+     A resolved alert shows resolved_summary (what holds now), or the summary when the rule has none. */}}
 {{ define "telegram.message" -}}
 {{ range .Alerts -}}
 {{ if eq .Status "firing" }}🔴 <b>FIRING</b>{{ else }}✅ <b>RESOLVED</b>{{ end }} {{ .Labels.alertname }} · <b>{{ .Labels.device }}</b> · {{ .Labels.severity }}
-{{ .Annotations.summary }}
+{{ if and (eq .Status "resolved") .Annotations.resolved_summary }}{{ .Annotations.resolved_summary }}{{ else }}{{ .Annotations.summary }}{{ end }}
 {{ end -}}
 {{ end }}
