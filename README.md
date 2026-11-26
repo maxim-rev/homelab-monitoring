@@ -5,6 +5,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 v1 ran on [lab-edge.de](https://lab-edge.de) until it was replaced by v2.
+This repository starts from a snapshot of v1 (tag `v1.0`); the history of its
+development is not published.
 
 A self-hosted network monitoring system for a Proxmox-based homelab. The collector polls three MikroTik CHR routers and a Linux VM via their native APIs, stores time-series metrics in PostgreSQL, and serves them through a Flask dashboard with live charts and alert tracking.
 
