@@ -1,6 +1,6 @@
 # Network Monitor
 
-[![CI](https://github.com/maxim-rev/network-monitor-pub/actions/workflows/ci.yml/badge.svg)](https://github.com/maxim-rev/network-monitor-pub/actions/workflows/ci.yml)
+[![CI](https://github.com/maxim-rev/homelab-monitoring/actions/workflows/ci.yml/badge.svg)](https://github.com/maxim-rev/homelab-monitoring/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11-blue.svg)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
