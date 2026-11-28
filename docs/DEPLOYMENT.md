@@ -22,11 +22,14 @@ IP addresses below are placeholders (RFC 5737 / RFC 1918) matching the
 - [3. Production deployment](#3-production-deployment)
   - [Smoke test](#smoke-test)
   - [Exposing the dashboard externally](#exposing-the-dashboard-externally)
+  - [How v1 is served](#how-v1-is-served)
+  - [First connection to the Linux VM](#first-connection-to-the-linux-vm)
 - [4. CI/CD](#4-cicd)
 - [5. Security checklist](#5-security-checklist)
 - [6. Backups](#6-backups)
 - [7. Troubleshooting](#7-troubleshooting)
 - [8. Rollback](#8-rollback)
+- [9. Environment variables](#9-environment-variables)
 
 ## 0. Prerequisites
 
@@ -55,7 +58,7 @@ Only needed if you're replicating the reference lab, not to run the app:
   except during OS updates
 - `vmbr2`–`vmbr4` — point-to-point links chaining `CHR-FW` through the hub
   router (`CHR-1`) out to the Linux segment gateway (`CHR-2`) and a leaf router (`CHR-3`)
-- `vmbr5` (`192.168.10.0/24`) — Linux VM segment (monitored target only)
+- `vmbr5` (`192.168.10.0/24`) — Linux VM segment (the monitored VM only)
 - `vmbr6` (`172.20.0.0/24`) — Docker host segment (runs the app), a DMZ on a third interface of `CHR-FW`
 
 Each MikroTik CHR exposes the RouterOS API on port 8728 to the collector;
@@ -70,8 +73,8 @@ Diagrams: see the main [README](../README.md#network-topology) and
 ## 2. Local development
 
 The full environment variable reference — required secrets and every
-default — lives in the README's
-[Environment variables](../README.md#environment-variables) section.
+default — lives in
+[Environment variables](#9-environment-variables).
 
 ```bash
 git clone <your-repo-url>
@@ -132,9 +135,9 @@ cp .env.example .env
 #   SNMP_USERNAME, SNMP_AUTH_PASSWORD, SNMP_PRIV_PASSWORD,
 #   GRAFANA_ROOT_URL, GRAFANA_ADMIN_PASSWORD,
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, HEALTHCHECKS_PING_URL
-# (what each one is: README "Environment variables")
+# (what each one is: section 9, "Environment variables")
 
-# SSH host keys for the monitored Linux target. Do this BEFORE the first `up`:
+# SSH host keys for the monitored Linux VM. Do this BEFORE the first `up`:
 # Docker creates a directory at a missing bind-mount source, and the symptom is
 # then an unexplained host-key rejection from the collector.
 ssh-keyscan <linux-vm-host> > known_hosts
@@ -221,11 +224,59 @@ If DNAT via a router/hypervisor isn't your setup, a host firewall rule (e.g.
 fronts the origin, restrict inbound 443 to that provider's published IP ranges
 instead of the whole internet.
 
+### How v1 is served
+
+| Route | Returns |
+|---|---|
+| `/` | The dashboard |
+| `/api/metrics` | Latest metrics and open alerts as JSON; the page polls it every 10s |
+| `/health` | `200` with `{"status":"ok"}`, or `503` when PostgreSQL is unreachable |
+
+`/health` exists because `/` is not a health signal: the dashboard renders an
+empty page when the database is down, so a `200` from `/` proves only that
+Gunicorn is alive. Point container healthchecks and uptime monitors at
+`/health`.
+
+```
+Nginx :443 (TLS)  →  proxy_pass http://127.0.0.1:8000
+                  →  Docker publish 127.0.0.1:8000:8000
+                  →  flask-web container, Gunicorn 0.0.0.0:8000
+```
+
+Gunicorn is published on **loopback only**. Nginx terminates TLS, sets the
+security headers and forwards the real client IP; publishing Gunicorn on
+`0.0.0.0` would let a request reach the application past all of that.
+
+### First connection to the Linux VM
+
+The v1 collector verifies the SSH host key, so the VM's key has to be known
+**before the first `docker compose up`** (the `ssh-keyscan` step in the block
+above). `known_hosts` is gitignored and bind-mounted read-only into the collector at the
+path in `LINUX_SSH_KNOWN_HOSTS` (default `/app/known_hosts`).
+
+> No `-H`. Hashing hides *which* hosts a known_hosts file refers to, which
+> matters on a shared workstation and not at all in a container that monitors
+> one target read from `.env`. Unhashed entries are greppable, which is worth
+> more here than hiding an address the configuration already states.
+
+> **Create the file first.** Docker creates a *directory* at a bind-mount source
+> that does not exist, and the symptom is then an unexplained host-key
+> rejection. The collector logs an explicit message when it finds a directory
+> there, but the fix is to remove it and run the `ssh-keyscan` step again.
+
+If you would rather accept the key on first connection, set
+`LINUX_SSH_STRICT_HOST_KEY=false`. It logs a warning on every cycle and should
+not be left that way: anything on the path between the collector and the target
+can otherwise present its own key and read the SSH credentials in clear.
+
 ## 4. CI/CD
 
 `.github/workflows/ci.yml` runs on every push/PR to `main` and `develop`:
 `ruff check .`, `ruff format --check .`, a gitleaks secret scan with
-`.gitleaks.toml`, and `pytest tests/`. There is no automated deploy step in this repo — production
+`.gitleaks.toml` over the whole history, `pytest tests/`, and checks of the
+Prometheus and Alertmanager configs in their own images: `promtool check`,
+`promtool test rules` (the alert rule tests in `monitoring/prometheus/tests/`)
+and `amtool`. There is no automated deploy step in this repo — production
 deployment above is a manual `git pull && docker compose up -d --build` on the
 Docker host. Wiring that into the workflow (build → push image → SSH deploy)
 is a natural next step but out of scope for the portfolio version.
@@ -249,7 +300,7 @@ Minimal PostgreSQL dump/restore using the `postgres` service. The commands
 run `sh -c` inside the container, so `POSTGRES_USER` and `POSTGRES_DB` come
 from the container's environment (the values from `.env`, or the `monitor`
 defaults that `docker-compose.yml` sets, see
-[Environment variables](../README.md#environment-variables)); the host shell
+[Environment variables](#9-environment-variables)); the host shell
 does not need them exported:
 
 ```bash
@@ -274,8 +325,8 @@ depends on the environment.
 | `Connection failed to <device> (<host>:<port>)` in collector logs | RouterOS API disabled or blocked by firewall on that CHR | Enable `/ip service api` on the router; allow the port from the collector's host/segment |
 | `SSH connection failed to <device>` in collector logs | Wrong SSH credentials, host unreachable, or `sshd` not listening | Check `LINUX_SSH_USERNAME`/`LINUX_SSH_PASSWORD`, network reachability, and that `sshd` is running |
 | `Host unreachable: <device>` warning alert | ICMP blocked between the collector and the device | Expected if ping is firewalled on that segment; verify the intended firewall rules match |
-| Collector or web container exits immediately with `Missing required environment variable: <NAME>` | A required secret is unset in `.env` | Set the secrets the collector and the dashboard check — see [Environment variables](../README.md#environment-variables) |
-| Every `docker compose` command stops with `required variable <NAME> is missing a value: set <NAME> in .env` | `POSTGRES_PASSWORD` or a secret the v2 stack needs (SNMP, Grafana, Telegram, healthchecks.io) is unset or empty in `.env` | Set it in `.env` — the full list is in [Environment variables](../README.md#environment-variables) |
+| Collector or web container exits immediately with `Missing required environment variable: <NAME>` | A required secret is unset in `.env` | Set the secrets the collector and the dashboard check — see [Environment variables](#9-environment-variables) |
+| Every `docker compose` command stops with `required variable <NAME> is missing a value: set <NAME> in .env` | `POSTGRES_PASSWORD` or a secret the v2 stack needs (SNMP, Grafana, Telegram, healthchecks.io) is unset or empty in `.env` | Set it in `.env` — the full list is in [Environment variables](#9-environment-variables) |
 | Collector fails to connect to the database on first start | Race between collector startup and Postgres becoming ready | `docker-compose.yml` already sets `depends_on: condition: service_healthy`; if running Postgres manually outside Compose, wait for `pg_isready` first |
 
 ## 8. Rollback
@@ -303,3 +354,81 @@ command something to check out.
 docker compose down -v
 docker compose up --build
 ```
+
+## 9. Environment variables
+
+A working template with dev-safe defaults lives in
+[`.env.example`](../.env.example). The collector and the dashboard
+([`app/config.py`](../app/config.py)), the site
+([`landing/config.py`](../landing/config.py)) and `docker-compose.yml` itself
+check the values.
+
+### Required (no default)
+
+The collector and the dashboard stop at startup without these, with
+`Missing required environment variable: <NAME>`:
+
+| Variable | Description |
+|---|---|
+| `MIKROTIK_USERNAME` | RouterOS API username, shared by CHR-1/2/3 |
+| `MIKROTIK_PASSWORD` | RouterOS API password, shared by CHR-1/2/3 |
+| `LINUX_SSH_USERNAME` | SSH username for the monitored Linux VM |
+| `LINUX_SSH_PASSWORD` | SSH password for the monitored Linux VM |
+
+`docker compose` refuses to run at all without these (every command,
+`docker compose config` included), with
+`required variable <NAME> is missing a value: set <NAME> in .env`:
+
+| Variable | Description |
+|---|---|
+| `POSTGRES_PASSWORD` | PostgreSQL password for the `monitor` role; run outside Docker, the collector and the dashboard also stop without it |
+| `SNMP_USERNAME` | SNMPv3 user on the routers, read by snmp-exporter |
+| `SNMP_AUTH_PASSWORD` | SNMPv3 authentication password, at least 8 characters |
+| `SNMP_PRIV_PASSWORD` | SNMPv3 privacy (encryption) password, at least 8 characters |
+| `GRAFANA_ROOT_URL` | Public Grafana address including the `/grafana/` sub-path |
+| `GRAFANA_ADMIN_PASSWORD` | Grafana admin password; applies only when the `grafana_data` volume is first created |
+| `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather; Alertmanager sends alerts with it |
+| `TELEGRAM_CHAT_ID` | Chat the bot writes alerts to (a group's id starts with `-100`) |
+| `HEALTHCHECKS_PING_URL` | healthchecks.io ping URL for the `Watchdog` alert (dead man's switch); keep it secret |
+
+### Everything else (has a default)
+
+| Variable | Default | Description |
+|---|---|---|
+| `POSTGRES_DB` | `monitor` | Database name |
+| `POSTGRES_USER` | `monitor` | Database role |
+| `POSTGRES_HOST` | `postgres` | DB hostname — override for local (non-Docker) runs |
+| `POSTGRES_PORT` | `5432` | DB port |
+| `FLASK_HOST` | `0.0.0.0` | Bind address **inside the container**; Docker publishes it to `127.0.0.1` |
+| `FLASK_PORT` | `8000` | Bind port |
+| `FLASK_DEBUG` | `false` | Keep `false` in production |
+| `POSTGRES_POOL_MIN` | `1` | Connection pool floor |
+| `POSTGRES_POOL_MAX` | `8` | Connection pool ceiling; must be >= the floor |
+| `LINUX_SSH_STRICT_HOST_KEY` | `true` | Verify the SSH host key. Leave on |
+| `LINUX_SSH_KNOWN_HOSTS` | `/app/known_hosts` | Host-key file the collector loads |
+| `COLLECT_INTERVAL_MINUTES` | `5` | Polling interval in minutes, 1–1440 |
+| `CHR1_HOST`, `CHR1_PORT`, `CHR1_ENABLED` | `10.0.3.1`, `8728`, `true` | CHR-1 RouterOS API endpoint |
+| `CHR2_HOST`, `CHR2_PORT`, `CHR2_ENABLED` | `10.0.2.2`, `8728`, `true` | CHR-2 RouterOS API endpoint |
+| `CHR3_HOST`, `CHR3_PORT`, `CHR3_ENABLED` | `10.0.3.2`, `8728`, `true` | CHR-3 RouterOS API endpoint |
+| `LINUX_VM_HOST`, `LINUX_VM_PORT`, `LINUX_VM_ENABLED` | `192.168.10.10`, `22`, `true` | Monitored Linux VM SSH endpoint |
+| `SITE_SOURCE_URL` | empty | Site link to the public repository; hidden while empty. Each `SITE_*` value is `https://...` or a path starting with a single `/`; anything else stops the site at startup |
+| `SITE_DASHBOARD_URL` | empty | Site link to the dashboards, e.g. `/grafana/`; hidden while empty |
+| `SITE_GITHUB_PROFILE_URL` | empty | Site footer link to a GitHub profile; hidden while empty |
+
+`docker-compose.yml` gives the `postgres` container the same `monitor`
+defaults for `POSTGRES_DB` and `POSTGRES_USER`, so with both unset the
+database and the app still agree. Change them before the first `up`: the
+postgres image reads them only when the `pg_data` volume is first created.
+
+Host defaults above match the reference lab topology in
+[Network topology](../README.md#network-topology) — override them in `.env` to point v1
+at your own devices; v1 needs no code or database migration to add, remove,
+or repoint a device.
+
+v2 does not read devices from `.env`. They are listed in three files:
+
+| File | What it holds |
+|---|---|
+| `monitoring/prometheus/prometheus.yml` | Every device Prometheus scrapes and pings, with its address and name |
+| `monitoring/alertmanager/alertmanager.yml` | Which devices sit behind which router, so they stay quiet when it fails |
+| `landing/config.py` | The fixed list of devices on the site's status page |

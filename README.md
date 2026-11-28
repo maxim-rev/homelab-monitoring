@@ -4,275 +4,173 @@
 ![Python](https://img.shields.io/badge/python-3.11-blue.svg)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-v1 ran on [lab-edge.de](https://lab-edge.de) until it was replaced by v2.
-This repository starts from a snapshot of v1 (tag `v1.0`); the history of its
-development is not published.
+Self-hosted monitoring for my Proxmox homelab: four MikroTik routers and a Linux
+VM, watched by Prometheus, shown in Grafana, with alerts in Telegram.
 
-A self-hosted network monitoring system for a Proxmox-based homelab. The collector polls three MikroTik CHR routers and a Linux VM via their native APIs, stores time-series metrics in PostgreSQL, and serves them through a Flask dashboard with live charts and alert tracking.
+**Live:** [lab-edge.de](https://lab-edge.de) (status page) ·
+[lab-edge.de/grafana](https://lab-edge.de/grafana/) (dashboards, read-only)
 
-Designed as a portfolio project demonstrating multi-protocol collection (RouterOS API + SSH + ICMP), containerised deployment, and a from-scratch infrastructure built on Hetzner bare metal with Proxmox KVM virtualisation.
+![The site at lab-edge.de with the live status page](docs/images/site.png)
 
-## Stack
+## What it does
 
-| Layer | Technology |
-|---|---|
-| Runtime | Python 3.11 |
-| Web framework | Flask, Gunicorn |
-| Database | PostgreSQL 15 |
-| Containerisation | Docker, Docker Compose |
-| MikroTik collection | RouterOS API via `librouteros` |
-| Linux collection | SSH via `paramiko` |
-| Scheduling | `schedule` library |
-| Frontend charts | Chart.js |
+- **Watches every device:** CPU, memory, traffic per interface and uptime of
+  the routers over SNMPv3, the same for the Linux VM through
+  `node_exporter`, and a ping to every device every 30 seconds.
+- **Shows it:** five Grafana dashboards (overview, interfaces, latency, Linux
+  VM, monitoring health) and a public status page that says for a fixed list
+  of devices whether each is up, down or unknown.
+- **Alerts once, then says it is fine again:** nine alert rules. A device
+  that stays down for two minutes sends one Telegram message, and one more
+  when it is back. Devices behind a failed router stay quiet.
+- **Watches itself:** one alert always fires and pings healthchecks.io. When
+  the pings stop, I get a message that the monitoring itself is down.
+
+![Grafana overview dashboard](docs/images/grafana-overview.png)
 
 ## Architecture
 
-Three containers run the application:
-
-| Container | Role |
-|---|---|
-| `postgres` | Stores device state, metrics, and alerts |
-| `python-collector` | Polls all targets on a configurable interval (default 5 min), writes to the database |
-| `flask-web` | Serves the dashboard UI and `/api/metrics` JSON endpoint |
-
-Monitored targets:
-
-- **CHR-1, CHR-2, CHR-3** — MikroTik Cloud Hosted Routers via RouterOS API (port 8728): CPU, RAM, uptime, per-interface RX/TX
-- **Linux VM** — Ubuntu Server via SSH: CPU, RAM, uptime, disk, interface traffic
-
-Each collector module (MikroTik, Linux, Ping) runs independently — a failure in one does not interrupt the others.
-
-### HTTP endpoints
-
-| Route | Returns |
-|---|---|
-| `/` | The dashboard |
-| `/api/metrics` | Latest metrics and open alerts as JSON; the page polls it every 10s |
-| `/health` | `200` with `{"status":"ok"}`, or `503` when PostgreSQL is unreachable |
-
-`/health` exists because `/` is not a health signal: the dashboard renders an
-empty page when the database is down, so a `200` from `/` proves only that
-Gunicorn is alive. Point container healthchecks and uptime monitors at
-`/health`.
-
-### How it is served in production
-
-```
-Nginx :443 (TLS)  →  proxy_pass http://127.0.0.1:8000
-                  →  Docker publish 127.0.0.1:8000:8000
-                  →  flask-web container, Gunicorn 0.0.0.0:8000
+```text
+visitor ─► Cloudflare ─► nginx ─┬─► site (Flask) ─┐
+                                └─► Grafana ──────┤ read
+                                                  ▼
+routers ◄── SNMPv3 ── snmp_exporter ◄──────── Prometheus ─► Alertmanager ─┬─► Telegram
+devices ◄── ICMP ──── blackbox_exporter ◄─────┤                           └─► healthchecks.io
+Linux VM: node_exporter :9100 ◄───────────────┘                               (Watchdog)
 ```
 
-Gunicorn is published on **loopback only**. Nginx terminates TLS, sets the
-security headers and forwards the real client IP; publishing Gunicorn on
-`0.0.0.0` would let a request reach the application past all of that.
+Everything except `node_exporter`, which runs on the Linux VM itself, sits on
+one VM in its own DMZ: nginx on the host, the rest in one Docker Compose stack.
+Only nginx is reachable from outside; every container port is bound to
+`127.0.0.1`. Prometheus pulls all data itself; Grafana and the site only read
+from it.
+The lab and its addressing: [Network topology](#network-topology).
+
+## Technologies and why
+
+| Technology | Why it is here |
+|---|---|
+| Proxmox VE, MikroTik CHR | The lab: one bare-metal server, every router and server is a VM |
+| Prometheus + exporters | Standard pull-based monitoring instead of my own collectors |
+| SNMPv3 | Authenticated and encrypted, unlike SNMP v1/v2c |
+| Grafana | Dashboards as code (provisioned JSON), public read-only |
+| Alertmanager | Deduplication, "resolved" messages, inhibit rules by topology |
+| Flask | The site and its status page, which asks Prometheus |
+| Docker Compose, nginx, Cloudflare | One stack to deploy; TLS and the only public entry |
+| pytest, promtool, gitleaks, GitHub Actions | Every change is linted, tested and scanned for secrets |
 
 ## Quick start
 
-**Prerequisites:** Docker Engine, Docker Compose
+You need Docker Engine and Docker Compose v2. On the devices: an SNMPv3 user
+on every router and `node_exporter` on the Linux VM.
+
+1. Copy `.env.example` to `.env` and set the
+   [required variables](docs/DEPLOYMENT.md#9-environment-variables)
+   (passwords, SNMPv3 user, Telegram, healthchecks.io); the rest have working
+   defaults. For a local run set `GRAFANA_ROOT_URL=http://localhost:3000/grafana/`.
+2. Point the stack at your devices: their addresses are in
+   `monitoring/prometheus/prometheus.yml` (the list of files is in
+   [DEPLOYMENT.md](docs/DEPLOYMENT.md#9-environment-variables)).
+3. Start it:
 
 ```bash
-cp .env.example .env
-# Edit .env: set DB credentials, device IPs, MikroTik API credentials, SSH credentials
-ssh-keyscan <linux-vm-host> > known_hosts   # before the first up, see below
-docker compose up --build
+ssh-keyscan <linux-vm-host> > known_hosts    # SSH host key for the v1 collector
+docker compose up -d --build
 ```
 
-Open [http://localhost:8000](http://localhost:8000). The port is published on
-`127.0.0.1` only — see [How it is served in production](#how-it-is-served-in-production).
+Then open the site at <http://localhost:8001> and Grafana at
+<http://localhost:3000/grafana/>. The production setup behind nginx, backups
+and troubleshooting: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-### First connection to the Linux target
+## From v1 to v2
 
-The collector verifies the SSH host key, so the target's key has to be known
-**before the first `docker compose up`**:
+This repository starts from a snapshot of v1 (tag `v1.0`): my own Python
+collectors, PostgreSQL and a Chart.js dashboard. Its development history is not
+published. v1 still runs next to v2 in the same stack, on `127.0.0.1:8000` only.
 
-```bash
-ssh-keyscan <linux-vm-host> > known_hosts
-```
-
-`known_hosts` is gitignored and bind-mounted read-only into the collector at the
-path in `LINUX_SSH_KNOWN_HOSTS` (default `/app/known_hosts`).
-
-> No `-H`. Hashing hides *which* hosts a known_hosts file refers to, which
-> matters on a shared workstation and not at all in a container that monitors
-> one target read from `.env`. Unhashed entries are greppable, which is worth
-> more here than hiding an address the configuration already states.
-
-> **Create the file first.** Docker creates a *directory* at a bind-mount source
-> that does not exist, and the symptom is then an unexplained host-key
-> rejection. The collector logs an explicit message when it finds a directory
-> there, but the fix is to remove it and run the `ssh-keyscan` above.
-
-If you would rather accept the key on first connection, set
-`LINUX_SSH_STRICT_HOST_KEY=false`. It logs a warning on every cycle and should
-not be left that way: anything on the path between the collector and the target
-can otherwise present its own key and read the SSH credentials in clear.
-
-## Environment variables
-
-A working template with dev-safe defaults lives in
-[`.env.example`](.env.example). The collector and the dashboard
-([`app/config.py`](app/config.py)), the site
-([`landing/config.py`](landing/config.py)) and `docker-compose.yml` itself
-check the values.
-
-### Required (no default)
-
-The collector and the dashboard stop at startup without these, with
-`Missing required environment variable: <NAME>`:
-
-| Variable | Description |
+| Problem in v1 | How v2 solves it |
 |---|---|
-| `MIKROTIK_USERNAME` | RouterOS API username, shared by CHR-1/2/3 |
-| `MIKROTIK_PASSWORD` | RouterOS API password, shared by CHR-1/2/3 |
-| `LINUX_SSH_USERNAME` | SSH username for the monitored Linux VM |
-| `LINUX_SSH_PASSWORD` | SSH password for the monitored Linux VM |
+| Traffic was a lifetime byte counter that reset on reboot | Prometheus turns counters into bits per second, reboots included |
+| An alert never resolved, so a second outage was not recorded | Alertmanager sends "firing" once and "resolved" once |
+| Alerts only appeared on the dashboard | Telegram messages, and a dead man's switch for the stack itself |
+| Devices were polled one after another | Prometheus scrapes every target on its own |
+| The collector logged in to the Linux server with a password | `node_exporter` needs no login at all |
+| Raw samples piled up in PostgreSQL | 30 days of retention in Prometheus |
 
-`docker compose` refuses to run at all without these (every command,
-`docker compose config` included), with
-`required variable <NAME> is missing a value: set <NAME> in .env`:
+<details>
+<summary>v1 screenshots</summary>
 
-| Variable | Description |
+**Dashboard:** summary counters, the device table and Chart.js charts. Traffic
+is the ever-growing byte counter.
+
+![v1 dashboard](docs/images/dashboard.png)
+
+**Alerts:** real entries from a network outage that took every device
+unreachable at once. None of them was ever marked resolved.
+
+![v1 alerts table](docs/images/alerts.png)
+
+</details>
+
+## Security considerations
+
+- **No addresses in public.** Every series carries the device name, not its
+  address: anyone viewing Grafana can run any query. The public IP of the
+  server, firewall rules and software versions are not published.
+- **One way in for the web.** HTTPS reaches the server only from Cloudflare's
+  address ranges. Admin access goes over WireGuard.
+- **The Docker host is in a DMZ.** It sits on its own leg of the edge firewall,
+  which denies forwarding by default. The routers answer SNMP to it alone.
+- **Grafana is read-only for visitors.** Anonymous users are Viewers; the
+  admin login is refused from outside and works only through an SSH tunnel.
+- **Strict headers.** nginx sends a Content Security Policy; the site loads
+  nothing from other domains.
+- **Secrets stay out of git.** Required secrets have no defaults, `.env` is
+  ignored, and gitleaks scans every commit and the whole history in CI.
+
+## What I learned
+
+- **Standard tools beat my own.** Prometheus and its exporters replaced my
+  collectors: less code to keep alive, and a new question is a query, not a
+  feature.
+- **A public host belongs in a DMZ,** apart from the lab it watches.
+- **Missing data is not a recovery.** When a device or its probe goes silent,
+  its alerts must not report "resolved". The rules hold them, and unit tests in
+  CI replay each outage minute by minute.
+- **Someone has to watch the watcher.** Monitoring that stops says nothing, so
+  silence itself has to raise an alert.
+- **Measure before tuning.** Grafana's first load took minutes. Measuring
+  showed a slow uplink, not a slow server; compression cut the download to a
+  quarter.
+
+## Next steps
+
+- A small exporter of my own for RouterOS metrics that SNMP does not give.
+- Monitor the new client VM behind CHR-3.
+- Switch off v1 and remove PostgreSQL from the stack.
+
+## Repository layout
+
+| Path | What is there |
 |---|---|
-| `POSTGRES_PASSWORD` | PostgreSQL password for the `monitor` role; run outside Docker, the collector and the dashboard also stop without it |
-| `SNMP_USERNAME` | SNMPv3 user on the routers, read by snmp-exporter |
-| `SNMP_AUTH_PASSWORD` | SNMPv3 authentication password, at least 8 characters |
-| `SNMP_PRIV_PASSWORD` | SNMPv3 privacy (encryption) password, at least 8 characters |
-| `GRAFANA_ROOT_URL` | Public Grafana address including the `/grafana/` sub-path |
-| `GRAFANA_ADMIN_PASSWORD` | Grafana admin password; applies only when the `grafana_data` volume is first created |
-| `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather; Alertmanager sends alerts with it |
-| `TELEGRAM_CHAT_ID` | Chat the bot writes alerts to (a group's id starts with `-100`) |
-| `HEALTHCHECKS_PING_URL` | healthchecks.io ping URL for the `Watchdog` alert (dead man's switch); keep it secret |
-
-### Everything else (has a default)
-
-| Variable | Default | Description |
-|---|---|---|
-| `POSTGRES_DB` | `monitor` | Database name |
-| `POSTGRES_USER` | `monitor` | Database role |
-| `POSTGRES_HOST` | `postgres` | DB hostname — override for local (non-Docker) runs |
-| `POSTGRES_PORT` | `5432` | DB port |
-| `FLASK_HOST` | `0.0.0.0` | Bind address **inside the container**; Docker publishes it to `127.0.0.1` |
-| `FLASK_PORT` | `8000` | Bind port |
-| `FLASK_DEBUG` | `false` | Keep `false` in production |
-| `POSTGRES_POOL_MIN` | `1` | Connection pool floor |
-| `POSTGRES_POOL_MAX` | `8` | Connection pool ceiling; must be >= the floor |
-| `LINUX_SSH_STRICT_HOST_KEY` | `true` | Verify the SSH host key. Leave on |
-| `LINUX_SSH_KNOWN_HOSTS` | `/app/known_hosts` | Host-key file the collector loads |
-| `COLLECT_INTERVAL_MINUTES` | `5` | Polling interval in minutes, 1–1440 |
-| `CHR1_HOST`, `CHR1_PORT`, `CHR1_ENABLED` | `10.0.3.1`, `8728`, `true` | CHR-1 RouterOS API endpoint |
-| `CHR2_HOST`, `CHR2_PORT`, `CHR2_ENABLED` | `10.0.2.2`, `8728`, `true` | CHR-2 RouterOS API endpoint |
-| `CHR3_HOST`, `CHR3_PORT`, `CHR3_ENABLED` | `10.0.3.2`, `8728`, `true` | CHR-3 RouterOS API endpoint |
-| `LINUX_VM_HOST`, `LINUX_VM_PORT`, `LINUX_VM_ENABLED` | `192.168.10.10`, `22`, `true` | Monitored Linux VM SSH endpoint |
-| `SITE_SOURCE_URL` | empty | Site link to the public repository; hidden while empty. Each `SITE_*` value is `https://...` or a path starting with a single `/`; anything else stops the site at startup |
-| `SITE_DASHBOARD_URL` | empty | Site link to the dashboards, e.g. `/grafana/`; hidden while empty |
-| `SITE_GITHUB_PROFILE_URL` | empty | Site footer link to a GitHub profile; hidden while empty |
-
-`docker-compose.yml` gives the `postgres` container the same `monitor`
-defaults for `POSTGRES_DB` and `POSTGRES_USER`, so with both unset the
-database and the app still agree. Change them before the first `up`: the
-postgres image reads them only when the `pg_data` volume is first created.
-
-Host defaults above match the reference lab topology in
-[Network topology](#network-topology) — override them in `.env` to point at
-your own devices; no code or database migration is required to add, remove,
-or repoint a device.
-
-## Project structure
-
-```
-network-monitor/
-├── app/
-│   ├── Dockerfile               # Single image for both collector and web containers
-│   ├── requirements.txt
-│   ├── requirements-dev.txt     # requirements.txt plus pytest
-│   ├── main.py                  # Collector entry point — runs jobs on a schedule
-│   ├── app.py                   # Flask app — dashboard + /api/metrics endpoint
-│   ├── config.py                # Configuration from env vars; device list definition
-│   ├── db.py                    # Schema creation, UPSERT helpers, aggregation queries
-│   ├── collector/
-│   │   ├── mikrotik_collector.py   # RouterOS API: system + interface metrics
-│   │   ├── linux_collector.py      # SSH: CPU, RAM, uptime, disk, net
-│   │   └── ping_checker.py         # ICMP latency for all enabled devices
-│   └── templates/
-│       └── index.html           # Dark-themed dashboard (Chart.js, auto-refresh 10s)
-├── docker-compose.yml
-├── .env.example
-├── ruff.toml                     # Lint and format rules enforced in CI
-├── .gitleaks.toml                # Secret scan configuration
-├── .github/workflows/ci.yml      # Lint, format check, secret scan, tests
-├── tests/
-│   └── test_parsers.py           # Pure unit tests — no device, no database
-└── docs/
-    ├── DEPLOYMENT.md             # Infra layout + deployment steps (redacted)
-    ├── diagrams/                 # Lab diagrams: draw.io sources and PNG exports
-    └── images/                   # Dashboard screenshots
-```
-
-## Dashboard
-
-The dashboard polls `/api/metrics` every 10 seconds and renders:
-
-- **Summary cards** — total devices, online count, offline count, active alert count
-- **Device table** — live status indicator, name, IP, type, CPU %, RAM (MB), disk usage, ping latency, uptime
-- **Charts** — CPU load over time, RAM usage, ping latency, RX/TX traffic (one series per device)
-- **Alerts table** — timestamped log of collection errors and reachability warnings, colour-coded by severity
-
-## Screenshots
-
-**Dashboard** — summary counters, the device table, and live charts for CPU,
-RAM, ping latency and per-interface traffic. The page refreshes `/api/metrics`
-every 10 seconds.
-
-![Dashboard overview](docs/images/dashboard.png)
-
-**Alerts** — the collector records a row when a device stops answering, and the
-table shows what has not been cleared. The entries below are real: a network
-outage that took every device unreachable at once, and a host-key rejection from
-a later deployment.
-
-![Active alerts, below the charts](docs/images/alerts.png)
-
-## Known limitations
-
-This is the first version of the project. These are the gaps its author knows
-about; the next version replaces the custom collection with a standard
-monitoring stack to close them.
-
-- **Traffic is shown as lifetime counters, not as speed.** The collector stores
-  the interface byte counters as they are. The charts therefore show
-  ever-growing totals instead of bits per second, and a router reboot resets
-  them to zero.
-- **Alerts never resolve.** An alert is recorded when a device stops answering,
-  and an identical open alert is not recorded twice. When the device recovers,
-  nothing closes the alert: the `resolved` column exists but is never set. A
-  second outage of the same device with the same message is therefore not
-  recorded again.
-- **Nobody is notified.** Alerts only appear on the dashboard. There is no
-  e-mail or chat message, and nothing tells you when the collector itself stops
-  working.
-- **Collection is sequential.** One cycle polls the devices one after another,
-  so a single slow or unreachable device delays all the others.
-- **The Linux VM is reached with a password.** SSH key login for the collector
-  is not implemented.
-- **Data is kept as raw samples.** There is no rate calculation, downsampling or
-  retention policy, so long-term history is limited to what fits in PostgreSQL.
+| [`monitoring/`](monitoring/) | Prometheus, alert rules with tests, Alertmanager, exporters, Grafana dashboards |
+| [`landing/`](landing/) | The site at lab-edge.de (Flask) |
+| [`app/`](app/) | v1: collectors, PostgreSQL schema, Chart.js dashboard |
+| [`tests/`](tests/) | Unit tests for the v1 parsers, the dashboards and the site |
+| [`docs/`](docs/) | Deployment guide, diagrams, screenshots |
 
 ## Network topology
 
-The lab runs on one Hetzner bare-metal server under Proxmox VE; every router and
-guest is a virtual machine. The diagrams show the private addressing only.
+The lab runs on one Hetzner bare-metal server under Proxmox VE. The diagrams
+show the private addressing only.
 
 ![Layer 3 overview: subnets and gateways](docs/diagrams/homelab-l3.png)
 
-The collector on `docker-01` sits in a DMZ on the third leg of the edge firewall
-CHR-FW. It reaches the three routers and the monitored Linux VM (`ubuntu-server`,
-behind CHR-2) through CHR-FW and the hub router CHR-1; the firewall allows only
-the ports the collector needs.
+More views, with draw.io sources, in [`docs/diagrams/`](docs/diagrams/):
+[structure](docs/diagrams/homelab-structure.png) (roles, segments, the path
+through Cloudflare, admin access over WireGuard) and
+[layer 2](docs/diagrams/homelab-l2.png) (Proxmox bridges).
 
-More views, with draw.io sources next to them in [`docs/diagrams/`](docs/diagrams/):
+## License
 
-- [Structure](docs/diagrams/homelab-structure.png): roles, segments, the public
-  path through Cloudflare and admin access over WireGuard
-- [Layer 2](docs/diagrams/homelab-l2.png): Proxmox bridges and which VM port
-  sits on which bridge
+[MIT](LICENSE)
